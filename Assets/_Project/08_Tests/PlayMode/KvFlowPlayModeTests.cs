@@ -4,6 +4,7 @@ using NUnit.Framework;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 using UnityEngine.TestTools;
+using UnityEngine.InputSystem;
 using KazistovVvFeatures;
 using TrajectoryCore;
 
@@ -379,6 +380,49 @@ namespace KazistovVvTests
                 false, Vector3.zero, false);
             flow.UpdateAim(point, true, true, false, true, false, Vector3.up, true,
                 false, Vector3.zero, false);
+        }
+
+        /// <summary>
+        /// #25 (вердикт ревьюера 08.12). ДОСТАВКА ENTER ПО ШТАТНОМУ ПУТИ ВВОДА.
+        ///
+        /// Раньше хелперы подавали флаги ПРЯМО в `flow.UpdateAim`, минуя чтение ввода в
+        /// `FreeFlyCameraController` — полностью сломанная связка «клавиша → поток» не роняла
+        /// ни один тест. Здесь Enter подаётся НАСТОЯЩЕЙ клавишей через Input System: событие
+        /// читает сам `FreeFlyCameraController.Update`, запасного пути НЕТ — сломанная связка
+        /// = провал теста (чек-лист вердикта, п.3).
+        /// </summary>
+        [UnityTest]
+        public IEnumerator Enter_ThroughStandardInputPath_DeliversToFlow()
+        {
+            Vector3 point = PickReachablePoint();
+            Click(point); // фиксация точки — настройка состояния, не предмет проверки
+            yield return null;
+
+            // Фокус навигации (если есть) забирает Enter у потока (§27) — снимаем его явно.
+            var nav = Object.FindFirstObjectByType<KazistovVvUI.KvKeyboardNav>();
+            if (nav != null && nav.HasFocus)
+            {
+                var clear = typeof(KazistovVvUI.KvKeyboardNav).GetMethod("ClearFocus",
+                    System.Reflection.BindingFlags.Instance |
+                    System.Reflection.BindingFlags.Public |
+                    System.Reflection.BindingFlags.NonPublic);
+                if (clear != null) clear.Invoke(nav, null);
+            }
+
+            bool before = flow.IsPointMoveMode;
+
+            // ШТАТНЫЙ ПУТЬ: настоящая клавиша Enter → FreeFlyCameraController сам читает её
+            // в кадре и передаёт в поток. Никаких прямых флагов в UpdateAim.
+            InputSystem.QueueStateEvent(Keyboard.current, new UnityEngine.InputSystem.LowLevel.KeyboardState(Key.Enter));
+            InputSystem.Update();
+            yield return null;
+            yield return null;
+            InputSystem.QueueStateEvent(Keyboard.current, new UnityEngine.InputSystem.LowLevel.KeyboardState());
+            InputSystem.Update();
+
+            Assert.AreNotEqual(before, flow.IsPointMoveMode,
+                "Enter через штатный путь ввода (FreeFlyCameraController → поток) не изменил " +
+                "режим точки — связка «клавиша → поток» сломана");
         }
 
         /// <summary>Ждать, пока поток закончит генерацию вариантов (держим прицел на точке).</summary>

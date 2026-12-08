@@ -94,8 +94,10 @@ namespace KazistovVvTests
             KvActionLog.Instance.suppressRepeats = repeatsWereOn;
             LogAssert.ignoreFailingMessages = ignoreLogsWas;
 
-            // Реестр команд возвращаем к снимку ДО сборки оболочки (OnDestroy менеджера чистит
-            // общий статик — без восстановления следующие фикстуры увидели бы пустой реестр).
+            // Реестр команд возвращаем к снимку ДО сборки оболочки. ПОПРАВКА 08.12 (вердикт ревьюера):
+            // в EditMode DestroyImmediate НЕ зовёт OnDestroy (проверено пробой) — очистка статиков
+            // штатным OnDestroy идёт только в PlayMode; здесь реестр возвращаем САМИ, иначе
+            // следующие фикстуры увидели бы изменённый реестр.
             if (registrySnapshot != null)
             {
                 KvCommands.Clear();
@@ -121,9 +123,10 @@ namespace KazistovVvTests
         private KazistovVvUIManager BuildShell()
         {
             // ЧИСТЫЕ ПОДПИСКИ. `Awake` в EditMode вызывает И Unity (при `AddComponent`), И тест
-            // отражением, — подписка на `KvTheme.Changed` получалась ДВОЙНОЙ, а `OnDestroy` снимает
-            // одну: следующий тест будил УНИЧТОЖЕННЫЙ менеджер (`MissingReferenceException`
-            // внутри `BuildShell`), и фикстура падала не по своей вине.
+            // отражением, — подписка на `KvTheme.Changed` получалась ДВОЙНОЙ. ПОПРАВКА 08.12:
+            // отписка OnDisable/OnDestroy при DestroyImmediate в EditMode НЕ выполняется (проба),
+            // поэтому событие чистит сама фикстура (`ClearStaticEvent`): без этого следующий тест
+            // будил УНИЧТОЖЕННЫЙ менеджер (`MissingReferenceException` внутри `BuildShell`).
             ClearStaticEvent(typeof(KvTheme), "Changed");
 
             GameObject host = NewHost("shell");

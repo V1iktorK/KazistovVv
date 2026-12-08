@@ -125,6 +125,7 @@ public class WorkspaceVisualizer : MonoBehaviour
         public Material mat;
         public LineRenderer edge;
         public Material edgeMat;
+        public Mesh mesh;   // меш кольца (BuildAnnulusMesh→FinishMesh) — наш, уничтожаем в DestroyRings
     }
 
     private readonly List<Zone> zones = new List<Zone>();
@@ -868,7 +869,8 @@ public class WorkspaceVisualizer : MonoBehaviour
             ring.go.transform.SetParent(transform, false);
 
             var mf = ring.go.AddComponent<MeshFilter>();
-            mf.sharedMesh = BuildAnnulusMesh(jointRingRadius * 0.55f, jointRingRadius, 40);
+            ring.mesh = BuildAnnulusMesh(jointRingRadius * 0.55f, jointRingRadius, 40);
+            mf.sharedMesh = ring.mesh;
             ring.renderer = ring.go.AddComponent<MeshRenderer>();
             ring.mat = CreateZoneMaterial(ColorOk, jointRingAlpha, false);
             ring.renderer.sharedMaterial = ring.mat;
@@ -887,8 +889,10 @@ public class WorkspaceVisualizer : MonoBehaviour
             ring.edge.widthMultiplier = Mathf.Max(0.004f, jointRingRadius * 0.06f);
             Material edgeMaterial = KazistovVvFeatures.KvRenderPipelineShaders.CreateLine(
                 "Материал_кольца", Color.white);
-            if (edgeMaterial != null) ring.edge.material = edgeMaterial;
-            ring.edgeMat = ring.edge.material;
+            // .material в EditMode СОЗДАЁТ копию материала и утекает (поймано новым тестом колец 08.12):
+            // владеем только созданным материалом и кладём его в sharedMaterial.
+            if (edgeMaterial != null) ring.edge.sharedMaterial = edgeMaterial;
+            ring.edgeMat = edgeMaterial;
             int segs = 48;
             ring.edge.positionCount = segs;
             for (int s = 0; s < segs; s++)
@@ -911,6 +915,9 @@ public class WorkspaceVisualizer : MonoBehaviour
         {
             if (r.mat != null) DestroyOwned(r.mat);
             if (r.edgeMat != null) DestroyOwned(r.edgeMat);
+            // ФИКС #13 (ревью 08.12): меш кольца (BuildAnnulusMesh) — нативный ресурс,
+            // Destroy(root) его НЕ освобождает: каждая смена робота копила Dof мешей.
+            if (r.mesh != null) DestroyOwned(r.mesh);
             if (r.go != null) DestroyOwned(r.go);
         }
         rings.Clear();

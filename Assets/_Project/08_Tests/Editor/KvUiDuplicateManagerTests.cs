@@ -137,6 +137,11 @@ namespace KazistovVvTests
             // СМЕРТЬ ДУБЛИКАТА — его же штатным `OnDestroy`: отложенный `Destroy` в EditMode не
             // срабатывает («Destroy may not be called from edit mode»), поэтому снимаем сразу.
             GameObject duplicateHost = duplicate.gameObject;
+            // ЛОЖНАЯ ЗЕЛЁНАЯ (вердикт 08.12): DestroyImmediate в EditMode НЕ зовёт OnDestroy
+            // (проверено пробой) — тело OnDestroy не исполнялось, и «возврат безусловного
+            // KvCommands.Clear()» остался бы незамеченным. Зовём штатный OnDestroy ЯВНО
+            // (в PlayMode его зовёт Unity); InvokeNonPublic заодно проверяет существование метода.
+            InvokeNonPublic(duplicate, "OnDestroy", "штатный OnDestroy дубликата");
             Quietly(delegate { UnityEngine.Object.DestroyImmediate(duplicateHost); });
 
             Assert.IsTrue(duplicate == null,
@@ -180,6 +185,9 @@ namespace KazistovVvTests
                 "реестр должен начаться с одной пробной команды");
 
             KazistovVvUIManager duplicate = NewDuplicate("dup");
+            // ЛОЖНАЯ ЗЕЛЁНАЯ (вердикт 08.12): тело OnDestroy обязано ИСПОЛНИТЬСЯ, иначе
+            // безусловный Clear() в нём тест бы не заметил. Зовём штатный OnDestroy ЯВНО.
+            InvokeNonPublic(duplicate, "OnDestroy", "штатный OnDestroy дубликата");
             Quietly(delegate { UnityEngine.Object.DestroyImmediate(duplicate.gameObject); });
 
             Assert.IsTrue(duplicate == null, "дубликат не уничтожился — OnDestroy не проверить");

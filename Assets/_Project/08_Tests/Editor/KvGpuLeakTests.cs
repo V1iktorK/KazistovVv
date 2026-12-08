@@ -347,6 +347,49 @@ namespace KazistovVvTests
             }
         }
 
+        // ============================================ 6б. WorkspaceVisualizer (кольца суставов)
+
+        /// <summary>
+        /// КОЛЬЦА СУСТАВОВ (позиция 1 вердикта 08.12): BuildRings создаёт Mesh (BuildAnnulusMesh)
+        /// на каждый сустав, а DestroyRings снимал только материалы и GameObject — меш кольца
+        /// переживал пересборку и утекал при каждой смене робота. Пересборка и уничтожение
+        /// обязаны убивать меши колец.
+        /// </summary>
+        [Test]
+        public void WorkspaceVisualizer_RebuildAndDestroy_FreesJointRingMeshes()
+        {
+            int before = CountNamed<Mesh>("WorkspaceAnnulus");
+            RobotController robot = KvRobotSpawner.Create(KvRobotCatalog.Default,
+                Vector3.zero, 0f);
+            Assert.IsNotNull(robot, "робот не создался — кольца строить нечего, тест бесполезен");
+            GameObject vizGo = new GameObject("KvGpuLeakTests_Rings");
+            try
+            {
+                var viz = vizGo.AddComponent<WorkspaceVisualizer>();
+                viz.Bind(robot);                    // DestroyRings + BuildRings по роботу
+                int built = CountNamed<Mesh>("WorkspaceAnnulus");
+                Assert.Greater(built, before, "кольца суставов построены — меши созданы");
+
+                viz.RebuildJointLimits();           // смена робота = пересборка колец
+                Assert.AreEqual(built, CountNamed<Mesh>("WorkspaceAnnulus"),
+                    "пересборка колец не копит меши (старые обязаны уходить)");
+                viz.RebuildJointLimits();
+                Assert.AreEqual(built, CountNamed<Mesh>("WorkspaceAnnulus"),
+                    "повторная пересборка не копит меши");
+
+                InvokeUnityCallback(viz, "OnDestroy");   // EditMode не зовёт коллбэки — зовём сами
+                UnityEngine.Object.DestroyImmediate(vizGo);
+                vizGo = null;
+                Assert.AreEqual(before, CountNamed<Mesh>("WorkspaceAnnulus"),
+                    "уничтожение визуализатора освободило меши колец суставов");
+            }
+            finally
+            {
+                if (vizGo != null) UnityEngine.Object.DestroyImmediate(vizGo);
+                if (robot != null) UnityEngine.Object.DestroyImmediate(robot.gameObject);
+            }
+        }
+
         // ==================================================== 5. TrajectoryTube (меш + 3 материала)
 
         /// <summary>

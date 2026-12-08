@@ -296,6 +296,19 @@ namespace KazistovVvTests
                 }
             Assert.AreEqual("robot.model.thor", firstModel, "THOR должен идти первым среди моделей роботов");
 
+            // УНИКАЛЬНОСТЬ (позиция 4 вердикта 08.12): группы и команды не должны повторяться —
+            // дубликат группы размножил бы разделители, дубликат команды — две одинаковые кнопки.
+            var groupIds = new System.Collections.Generic.HashSet<string>();
+            var groupTitles = new System.Collections.Generic.HashSet<string>();
+            var seenButtons = new System.Collections.Generic.HashSet<string>();
+            foreach (KvToolbarGroup g in KvToolbarGroups.All)
+            {
+                Assert.IsTrue(groupIds.Add(g.Id), "группа «" + g.Id + "» встречается дважды");
+                Assert.IsTrue(groupTitles.Add(g.Title), "заголовок «" + g.Title + "» повторяется");
+                foreach (string id in g.Commands)
+                    Assert.IsTrue(seenButtons.Add(id), "команда «" + id + "» лежит в двух группах");
+            }
+
             Assert.AreEqual(toolbar.GroupCount - 1, toolbar.SeparatorCount,
                 "разделители — между группами");
         }
