@@ -41,17 +41,27 @@ namespace KazistovVvFeatures
             return canvas;
         }
 
-        /// <summary>Прямоугольник элемента на экране (все канвасы проекта — Screen Space Overlay).</summary>
+        /// <summary>Переиспользуемый буфер углов для <see cref="ScreenRect"/> — ноль аллокаций на вызов.</summary>
+        private static readonly Vector3[] screenCorners = new Vector3[4];
+
+        /// <summary>
+        /// Прямоугольник элемента на экране (все канвасы проекта — Screen Space Overlay).
+        ///
+        /// БЕЗ АЛЛОКАЦИЙ В КАДРЕ (финальный пул «3 блокера»). ЧТО БЫЛО: `new Vector3[4]` на
+        /// КАЖДЫЙ вызов, а метод зовётся из `KvHighlightFrame.Update` — пульсирующая рамка
+        /// рождала новый массив углов каждый кадр (90 раз/с в шлеме). ТЕПЕРЬ углы пишутся в
+        /// общий статический буфер: вызов синхронный и однопоточный (главный поток Unity),
+        /// поэтому буфер общий и переиспользуется всеми вызывающими.
+        /// </summary>
         public static bool ScreenRect(RectTransform target, out Vector2 center, out Vector2 size)
         {
             center = Vector2.zero;
             size = Vector2.zero;
             if (target == null) return false;
 
-            Vector3[] corners = new Vector3[4];
-            target.GetWorldCorners(corners);
-            Vector3 bl = corners[0];
-            Vector3 tr = corners[2];
+            target.GetWorldCorners(screenCorners);
+            Vector3 bl = screenCorners[0];
+            Vector3 tr = screenCorners[2];
             center = new Vector2((bl.x + tr.x) * 0.5f, (bl.y + tr.y) * 0.5f);
             size = new Vector2(Mathf.Abs(tr.x - bl.x), Mathf.Abs(tr.y - bl.y));
             return size.x > 0.5f && size.y > 0.5f;

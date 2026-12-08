@@ -438,6 +438,8 @@ namespace KazistovVvFeatures
         private const float SwipeMinDistance = 0.12f;   // м
 
         private GameObject root;
+        private GameObject sphereTemplate;    // шаблон-сфера — наш ресурс, уничтожается в Dispose
+        private readonly List<Material> ownedMaterials = new List<Material>();   // созданные материалы
         private readonly Transform[,] markers = new Transform[2, JointCount];
         private readonly LineRenderer[,] bones = new LineRenderer[2, JointCount];
         private static readonly int[,] BonePairs = { { 0, 1 }, { 0, 2 }, { 0, 3 }, { 0, 4 }, { 0, 5 }, { 1, 2 } };
@@ -671,10 +673,14 @@ namespace KazistovVvFeatures
             GameObject sphere = GameObject.CreatePrimitive(PrimitiveType.Sphere);
             Mesh mesh = sphere.GetComponent<MeshFilter>().sharedMesh;
             Collider templateCollider = sphere.GetComponent<Collider>();
-            if (templateCollider != null) UnityEngine.Object.Destroy(templateCollider);
+            if (templateCollider != null) DestroyOwned(templateCollider);
             sphere.hideFlags = HideFlags.HideAndDontSave;
             sphere.SetActive(false);
-            UnityEngine.Object.DontDestroyOnLoad(sphere);
+            sphereTemplate = sphere;
+            // В EditMode вызов DontDestroyOnLoad бросает InvalidOperationException («can only be
+            // used in play mode»), а сцены в редакторе не перезагружаются — переживать смену
+            // сцены шаблону нужно только в игре.
+            if (Application.isPlaying) UnityEngine.Object.DontDestroyOnLoad(sphere);
 
             for (int h = 0; h < 2; h++)
             {
@@ -689,6 +695,7 @@ namespace KazistovVvFeatures
                     Color jointColor = h == 0 ? new Color(0.35f, 0.85f, 1f) : new Color(1f, 0.65f, 0.25f);
                     Material mat = KvRenderPipelineShaders.CreateUnlit("Материал_сустава", jointColor);
                     if (mat != null && mat.HasProperty("_EmissiveColor")) mat.SetColor("_EmissiveColor", jointColor);
+                    if (mat != null) ownedMaterials.Add(mat);   // наш материал — мы его и уничтожаем
                     mr.sharedMaterial = mat;
                     go.transform.localScale = Vector3.one * 0.012f;
                     markers[h, j] = go.transform;
@@ -701,14 +708,47 @@ namespace KazistovVvFeatures
                     lr.positionCount = 2;
                     lr.startWidth = 0.006f;
                     lr.endWidth = 0.006f;
-                    lr.material = KvRenderPipelineShaders.CreateUnlit(
+                    Material boneMaterial = KvRenderPipelineShaders.CreateUnlit(
                         "Материал_кости", h == 0 ? new Color(0.35f, 0.85f, 1f) : new Color(1f, 0.65f, 0.25f));
+                    lr.material = boneMaterial;
+                    if (boneMaterial != null) ownedMaterials.Add(boneMaterial);   // наш — уничтожаем
                     lr.startColor = lr.endColor = h == 0 ? new Color(0.35f, 0.85f, 1f) : new Color(1f, 0.65f, 0.25f);
                     lr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
                     bones[h, b] = lr;
                 }
             }
             root.SetActive(visible);
+        }
+
+        /// <summary>
+        /// ОСВОБОДИТЬ ВСЁ СОЗДАННОЕ (пул «GPU-утечки»): корень со суставами и костями,
+        /// шаблон-сферу и созданные материалы. Материалы — нативные объекты, их не видит
+        /// сборщик мусора C#: без Dispose каждый пересозданный сервис оставлял в памяти
+        /// шлема десятки материалов навсегда. Вызывается из OnDestroy хаба.
+        /// </summary>
+        public void Dispose()
+        {
+            GameObject oldRoot = root;
+            root = null;
+            if (oldRoot != null) DestroyOwned(oldRoot);
+            GameObject oldTemplate = sphereTemplate;
+            sphereTemplate = null;
+            if (oldTemplate != null) DestroyOwned(oldTemplate);
+            for (int i = 0; i < ownedMaterials.Count; i++) DestroyOwned(ownedMaterials[i]);
+            ownedMaterials.Clear();
+            for (int h = 0; h < 2; h++)
+            {
+                for (int j = 0; j < JointCount; j++) markers[h, j] = null;
+                for (int b = 0; b < BonePairs.GetLength(0); b++) bones[h, b] = null;
+            }
+        }
+
+        /// <summary>Удаление ресурса: в игре Destroy, в редакторе DestroyImmediate.</summary>
+        private static void DestroyOwned(UnityEngine.Object resource)
+        {
+            if (resource == null) return;
+            if (Application.isPlaying) UnityEngine.Object.Destroy(resource);
+            else UnityEngine.Object.DestroyImmediate(resource);
         }
 
         private void UpdateVisuals()
@@ -806,6 +846,9 @@ namespace KazistovVvFeatures
         private readonly List<Vector3> fixationPoints = new List<Vector3>();
         private GameObject fixationRoot;
         private GameObject maskRoot;
+        private GameObject templateSphere;      // шаблон-сфера фиксаций — наш, уничтожается в Dispose
+        private Material fixationMaterial;      // общий материал шаров фиксации
+        private Material maskMaterial;          // материал маски периферийного зрения
 
         public bool Enabled { get { return enabled; } }
         public bool MaskEnabled { get { return maskEnabled; } }
@@ -1008,14 +1051,17 @@ namespace KazistovVvFeatures
             GameObject template = GameObject.CreatePrimitive(PrimitiveType.Sphere);
             Mesh mesh = template.GetComponent<MeshFilter>().sharedMesh;
             Collider col = template.GetComponent<Collider>();
-            if (col != null) UnityEngine.Object.Destroy(col);
+            if (col != null) DestroyOwned(col);
             template.SetActive(false);
             template.hideFlags = HideFlags.HideAndDontSave;
-            UnityEngine.Object.DontDestroyOnLoad(template);
+            templateSphere = template;
+            // В EditMode DontDestroyOnLoad бросает InvalidOperationException («только в play mode»).
+            if (Application.isPlaying) UnityEngine.Object.DontDestroyOnLoad(template);
 
             Color color = new Color(1f, 0.35f, 0.85f);
             Material mat = KvRenderPipelineShaders.CreateUnlit("Материал_фиксации", color);
             if (mat != null && mat.HasProperty("_EmissiveColor")) mat.SetColor("_EmissiveColor", color);
+            fixationMaterial = mat;   // наш материал — уничтожается в Dispose
 
             for (int i = 0; i < 24; i++)
             {
@@ -1044,8 +1090,9 @@ namespace KazistovVvFeatures
             lr.positionCount = 48;
             lr.startWidth = 0.004f;
             lr.endWidth = 0.004f;
-            lr.material = KvRenderPipelineShaders.CreateUnlit("Материал_маски_периферии",
+            maskMaterial = KvRenderPipelineShaders.CreateUnlit("Материал_маски_периферии",
                 new Color(0.4f, 0.9f, 1f, 0.7f));
+            lr.material = maskMaterial;
             Color c = new Color(0.4f, 0.9f, 1f, 0.7f);
             lr.startColor = lr.endColor = c;
             for (int i = 0; i < 48; i++)
@@ -1064,6 +1111,34 @@ namespace KazistovVvFeatures
             Vector3 to = gazeOrigin - fixationPoint;
             if (to.sqrMagnitude > 1e-6f)
                 maskRoot.transform.rotation = Quaternion.LookRotation(-to.normalized, Vector3.up);
+        }
+
+        /// <summary>
+        /// ОСВОБОДИТЬ ВСЁ СОЗДАННОЕ (пул «GPU-утечки»): корни точек фиксации и маски,
+        /// шаблон-сферу и созданные материалы. Нативные объекты сборщик мусора C# не видит.
+        /// Вызывается из OnDestroy хаба.
+        /// </summary>
+        public void Dispose()
+        {
+            GameObject fixation = fixationRoot;
+            fixationRoot = null;
+            if (fixation != null) DestroyOwned(fixation);
+            GameObject mask = maskRoot;
+            maskRoot = null;
+            if (mask != null) DestroyOwned(mask);
+            GameObject template = templateSphere;
+            templateSphere = null;
+            if (template != null) DestroyOwned(template);
+            if (fixationMaterial != null) { DestroyOwned(fixationMaterial); fixationMaterial = null; }
+            if (maskMaterial != null) { DestroyOwned(maskMaterial); maskMaterial = null; }
+        }
+
+        /// <summary>Удаление ресурса: в игре Destroy, в редакторе DestroyImmediate.</summary>
+        private static void DestroyOwned(UnityEngine.Object resource)
+        {
+            if (resource == null) return;
+            if (Application.isPlaying) UnityEngine.Object.Destroy(resource);
+            else UnityEngine.Object.DestroyImmediate(resource);
         }
 
         public string Status()

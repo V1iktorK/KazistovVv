@@ -199,35 +199,74 @@ public class SettingsMenu : MonoBehaviour
     
     public void SaveSettings()
     {
-        string json = JsonUtility.ToJson(settings, true);
-        File.WriteAllText(saveFilePath, json);
-        Debug.Log($"[Settings] Сохранено: {saveFilePath}");
+        // ЗАЩИТА ЗАПИСИ (финальный пул «3 блокера»). ЧТО БЫЛО: `File.WriteAllText` без try/catch —
+        // неверный путь из настроек, недоступный диск или занятый файл роняли вызов исключением,
+        // оператор видел только падение без причины. ТЕПЕРЬ отказ логируется и показывается
+        // оператору на плашке ошибок, а сам вызов всегда завершается спокойно.
+        try
+        {
+            string json = JsonUtility.ToJson(settings, true);
+            File.WriteAllText(saveFilePath, json);
+            Debug.Log($"[Settings] Сохранено: {saveFilePath}");
+        }
+        catch (Exception e)
+        {
+            ReportFailure("сохранение настроек", "Настройки не сохранены", e);
+        }
     }
     
     public void LoadSettings()
     {
-        if (File.Exists(saveFilePath))
-        {
-            string json = File.ReadAllText(saveFilePath);
-            JsonUtility.FromJsonOverwrite(json, settings);
-            Debug.Log("[Settings] Загружено из файла");
-        }
-        else
+        if (!File.Exists(saveFilePath))
         {
             Debug.Log("[Settings] Используются значения по умолчанию");
+            return;
+        }
+
+        // ЗАЩИТА ЧТЕНИЯ + ВАЛИДАЦИЯ JSON (финальный пул «3 блокера»). ЧТО БЫЛО: `ReadAllText` +
+        // `FromJsonOverwrite` без try/catch: обрезанный/битый файл (запись оборвана при выключении)
+        // ронял загрузку исключением, а непроверенное применение оставляло бы в настройках
+        // полустарые значения. ТЕПЕРЬ JSON сначала разбирается в ПРОБНЫЙ объект: исключение на
+        // этом шаге означает «файл повреждён», к настройкам не применяется НИ ОДНО поле, дальше —
+        // откат к дефолтам и сообщение оператору.
+        try
+        {
+            string json = File.ReadAllText(saveFilePath);
+
+            SettingsData probe = ScriptableObject.CreateInstance<SettingsData>();
+            SettingsData instanceBefore = SettingsData.Instance;
+            try
+            {
+                JsonUtility.FromJsonOverwrite(json, probe);   // бросает ArgumentException на битом JSON
+            }
+            finally
+            {
+                // Пробный объект не имеет права остаться источником настроек (ловушка P1-8).
+                if (SettingsData.Instance == probe) SettingsData.Instance = instanceBefore;
+                DestroyImmediate(probe);
+            }
+
+            JsonUtility.FromJsonOverwrite(json, settings);    // проверенный JSON — применяется целиком
+            Debug.Log("[Settings] Загружено из файла");
+        }
+        catch (Exception e)
+        {
+            // ОТКАТ НА ДЕФОЛТЫ: повреждённый файл не должен оставлять полустарые значения —
+            // оператор получает заводские настройки и видит причину на плашке ошибок.
+            ApplyDefaults();
+            ReportFailure("загрузка настроек", "Настройки не загружены", e);
         }
     }
-    
-    public void ResetToDefaults()
+
+    /// <summary>
+    /// ЗАВОДСКИЕ ЗНАЧЕНИЯ В `settings` — та же логика, что у `ResetToDefaults`, но без UI и без
+    /// записи в файл (нужна при отказе чтения). Используется и откатом при битом JSON.
+    /// Ловушка P1-8 (11.11.2026): временный `fresh` перехватывает статический `Instance`, если тот
+    /// пуст, — поэтому сразу после переноса значений он уничтожается, а `Instance` возвращается.
+    /// </summary>
+    private void ApplyDefaults()
     {
-        // Создаём новый ScriptableObject с дефолтами.
-        //
-        // P1-8 (11.11.2026). ЧТО БЫЛО: временный объект не уничтожался. У `SettingsData` есть
-        // `OnEnable`, который ПЕРЕХВАТЫВАЕТ статический `Instance`, если тот пуст, — то есть
-        // «сброс настроек» мог сделать источником истины одноразовую копию с заводскими
-        // значениями, живущую до конца сессии и невидимую в проекте. После этого скорость робота
-        // и прочие настройки молча становились дефолтными (см. `SettingsData.RobotSpeedOrWarn`).
-        // ТЕПЕРЬ копия уничтожается сразу после переноса значений.
+        if (settings == null) return;
         var fresh = ScriptableObject.CreateInstance<SettingsData>();
         try
         {
@@ -241,6 +280,30 @@ public class SettingsMenu : MonoBehaviour
                 DestroyImmediate(fresh);
             }
         }
+    }
+
+    /// <summary>
+    /// ОДНА ТОЧКА ОТКАЗА ФАЙЛА НАСТРОЕК: причина в журнале как ошибка И на плашке ошибок
+    /// оператору (`KvUiStates.ReportError`) — молчаливая потеря настроек запрещена.
+    /// </summary>
+    private void ReportFailure(string operation, string operatorMessage, Exception e)
+    {
+        string reason = e.GetType().Name + ": " + e.Message;
+        Debug.LogError("[Settings] " + operation + " не выполнено (" + saveFilePath + "): " + reason);
+        KazistovVvUI.KvUiStates.ReportError(operatorMessage, reason);
+    }
+    
+    public void ResetToDefaults()
+    {
+        // Создаём новый ScriptableObject с дефолтами.
+        //
+        // P1-8 (11.11.2026). ЧТО БЫЛО: временный объект не уничтожался. У `SettingsData` есть
+        // `OnEnable`, который ПЕРЕХВАТЫВАЕТ статический `Instance`, если тот пуст, — то есть
+        // «сброс настроек» мог сделать источником истины одноразовую копию с заводскими
+        // значениями, живущую до конца сессии и невидимую в проекте. После этого скорость робота
+        // и прочие настройки молча становились дефолтными (см. `SettingsData.RobotSpeedOrWarn`).
+        // ТЕПЕРЬ копия уничтожается сразу после переноса значений (общий метод `ApplyDefaults`).
+        ApplyDefaults();
         SetupUI(); // Переинициализируем UI
         SaveSettings();
     }

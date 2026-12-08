@@ -52,6 +52,13 @@ namespace KazistovVvFeatures
         private string builtFor = "";
         private bool graphicsReported;
 
+        // --- УЧЁТ МАТЕРИАЛОВ (пул «GPU-утечки»): четыре материала пресета — нативные объекты,
+        // сборщик мусора C# их не видит. Кэш по КЛЮЧУ пресета: тот же пресет переиспользует
+        // те же материалы, а чужой ключ — прежние материалы УНИЧТОЖАЮТСЯ, а не копятся
+        // при каждом переключении (раньше каждый Rebuild оставлял в памяти четыре новых).
+        private Material[] builtMaterials;
+        private string builtMaterialsKey = "";
+
         public IList<KvEnvironmentPreset> Presets { get { return presets; } }
         public int Index { get { return index; } }
         public bool Visible { get { return visible; } }
@@ -148,17 +155,18 @@ namespace KazistovVvFeatures
             center = ResolveCenter();
             string signature = preset.id + "|" + center.x.ToString("0.0") + "|" + center.z.ToString("0.0");
             if (root != null && builtFor == signature) { root.SetActive(true); return; }
-            if (root != null) { UnityEngine.Object.Destroy(root); root = null; }
+            if (root != null) { DestroyOwned(root); root = null; }
             builtFor = signature;
 
             root = new GameObject("Окружение_" + preset.id);
             root.hideFlags = HideFlags.HideInHierarchy;
             root.transform.position = center;
 
-            Material floorMat = MakeMaterial("Пол", preset.floor, preset.smoothness, preset.metallic);
-            Material wallMat = MakeMaterial("Стены", preset.wall, preset.smoothness * 0.6f, preset.metallic);
-            Material ceilMat = MakeMaterial("Потолок", preset.ceiling, preset.smoothness * 0.4f, 0f);
-            Material accentMat = MakeMaterial("Разметка", preset.accent, 0.35f, 0f);
+            Material[] mats = MaterialsFor(preset);
+            Material floorMat = mats[0];
+            Material wallMat = mats[1];
+            Material ceilMat = mats[2];
+            Material accentMat = mats[3];
 
             // Плоскость-квад смотрит по своей оси +Z, поэтому пол разворачиваем «вверх»,
             // а потолок — «вниз»: иначе поверхность видна только с изнанки.
@@ -218,12 +226,66 @@ namespace KazistovVvFeatures
             return material;
         }
 
+        /// <summary>
+        /// МАТЕРИАЛЫ ПРЕСЕТА — кэш по ключу (`preset.id`). Пока ключ тот же, те же самые четыре
+        /// материала; при смене пресета прежние УНИЧТОЖАЮТСЯ. Без кэша каждый `Rebuild`
+        /// создавал четыре новых материала, а старые оставались в памяти навсегда: материалы —
+        /// нативные объекты, их не видит сборщик мусора C# (пул «GPU-утечки»).
+        /// </summary>
+        private Material[] MaterialsFor(KvEnvironmentPreset preset)
+        {
+            if (builtMaterials != null && builtMaterialsKey == preset.id) return builtMaterials;
+            DestroyBuiltMaterials();
+            builtMaterials = new[]
+            {
+                MakeMaterial("Пол", preset.floor, preset.smoothness, preset.metallic),
+                MakeMaterial("Стены", preset.wall, preset.smoothness * 0.6f, preset.metallic),
+                MakeMaterial("Потолок", preset.ceiling, preset.smoothness * 0.4f, 0f),
+                MakeMaterial("Разметка", preset.accent, 0.35f, 0f)
+            };
+            builtMaterialsKey = preset.id;
+            return builtMaterials;
+        }
+
+        /// <summary>Уничтожить материалы прежней сборки (если они были).</summary>
+        private void DestroyBuiltMaterials()
+        {
+            if (builtMaterials != null)
+                for (int i = 0; i < builtMaterials.Length; i++)
+                    DestroyOwned(builtMaterials[i]);
+            builtMaterials = null;
+            builtMaterialsKey = "";
+        }
+
+        /// <summary>
+        /// УДАЛЕНИЕ СОЗДАННОГО РЕСУРСА: в игре — отложенное `Destroy`, в редакторе —
+        /// `DestroyImmediate` (в EditMode `Destroy` даёт ошибку лога и объект остаётся висеть).
+        /// </summary>
+        private static void DestroyOwned(UnityEngine.Object resource)
+        {
+            if (resource == null) return;
+            if (Application.isPlaying) UnityEngine.Object.Destroy(resource);
+            else UnityEngine.Object.DestroyImmediate(resource);
+        }
+
+        /// <summary>
+        /// ОСВОБОДИТЬ ПОСТРОЕННОЕ — корень помещения и материалы. Вызывается хабом в OnDestroy:
+        /// материалы — нативные объекты, без этого они переживают уничтоженный хаб.
+        /// </summary>
+        public void Dispose()
+        {
+            if (root != null) DestroyOwned(root);
+            root = null;
+            DestroyBuiltMaterials();
+            builtFor = "";
+        }
+
         private static GameObject Plane(Transform parent, string name, Vector3 position, Vector3 scale,
             Quaternion rotation, Material material)
         {
             GameObject go = GameObject.CreatePrimitive(PrimitiveType.Quad);
             Collider col = go.GetComponent<Collider>();
-            if (col != null) UnityEngine.Object.Destroy(col);
+            if (col != null) DestroyOwned(col);
             go.name = name;
             go.hideFlags = HideFlags.HideInHierarchy;
             go.transform.SetParent(parent, false);
@@ -253,7 +315,7 @@ namespace KazistovVvFeatures
         {
             GameObject go = GameObject.CreatePrimitive(PrimitiveType.Cube);
             Collider col = go.GetComponent<Collider>();
-            if (col != null) UnityEngine.Object.Destroy(col);
+            if (col != null) DestroyOwned(col);
             go.name = name;
             go.hideFlags = HideFlags.HideInHierarchy;
             go.transform.SetParent(parent, false);

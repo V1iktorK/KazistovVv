@@ -419,16 +419,41 @@ namespace KazistovVvUI
 
         void OnDestroy()
         {
-            if (Instance == this) Instance = null;
+            // ОБЩИЙ СТАТИК ЧИСТИМ ТОЛЬКО У ВЛАДЕЛЬЦА (пул «UI-дубликат», блокер 2).
+            //
+            // ЧТО БЫЛО. `KvCommands.Clear()` стоял безусловно. ДУБЛИКАТ уничтожается по-настоящему:
+            // его `Awake` зовёт отложенный `Destroy`, а `OnDestroy` идёт ПОСЛЕ того, как владелец
+            // уже собрал оболочки и зарегистрировал команды (`BuildShell` → `RegisterCommands`).
+            // Итог: смерть дубликата сносила ЖИВОЙ реестр команд владельца — кнопки становились
+            // «мёртвыми» (пустой реестр), хотя менеджер в сцене оставался один.
+            //
+            // ЧТО СТАЛО. Признак владельца снимается ДО обнуления `Instance`; статическая очистка
+            // вынесена в `ClearSharedStatics()` и вызывается только из ветки владельца. У
+            // дубликата остаётся безвредное снятие подписок (он их не навешивал) и разборка
+            // СВОИХ (`boostCopies`) копий материалов.
+            bool owner = Instance == this;
+            if (owner) Instance = null;
             KvTheme.Changed -= OnThemeChanged;
             KvLoc.Changed -= OnLanguageChanged;
             RuntimeRegistry.Changed -= OnRegistryChanged;
-            KvCommands.Clear();
+            if (owner) ClearSharedStatics();
             // P2-7 / R1-2: копии материалов усиления света — НАШИ, значит уничтожаем их сами.
             // Иначе каждая пересборка интерфейса оставляла бы в памяти комплект копий на объект.
             foreach (Material copy in boostCopies.Values)
                 if (copy != null) Destroy(copy);
             boostCopies.Clear();
+        }
+
+        /// <summary>
+        /// ОБЩИЙ СТАТИК, КОТОРЫМ ВЛАДЕЕТ ТОЛЬКО АКТИВНЫЙ МЕНЕДЖЕР (`Instance == this`).
+        ///
+        /// ЗАЧЕМ ВЫНЕСЕНО ОТДЕЛЬНО. Очистка — это не разборка СВОИХ ресурсов (они в `OnDestroy`
+        /// остаются на месте), а сброс состояния, разделяемого со всеми копиями менеджера:
+        /// уничтоженный дубликат не имеет права его выполнять (см. ветку владельца в `OnDestroy`).
+        /// </summary>
+        private static void ClearSharedStatics()
+        {
+            KvCommands.Clear();
         }
 
         /// <summary>

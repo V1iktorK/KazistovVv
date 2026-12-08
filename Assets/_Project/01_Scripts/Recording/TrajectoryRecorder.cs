@@ -20,6 +20,11 @@ public class TrajectoryRecorder : MonoBehaviour
 {
     public RobotController robot;
     private List<TrajectoryPoint> trajectory = new List<TrajectoryPoint>();
+    /// <summary>
+    /// ПУЛ БУФЕРОВ УГЛОВ (финальный пул «3 блокера»): массивы прошлой записи возвращаются сюда
+    /// при старте новой и переиспользуются — вместо `new float[]` на каждый сэмпл.
+    /// </summary>
+    private readonly List<float[]> anglePool = new List<float[]>();
     private bool isRecording = false;
     private float startTime;
     private float lastPointTime = -1f;
@@ -37,11 +42,16 @@ public class TrajectoryRecorder : MonoBehaviour
     //
     // ТЕПЕРЬ: предел точек, прореживание по времени (меньше мусора на кадр), запись файла в
     // `try/catch` с созданием каталога и честным сообщением об отказе.
+    //
+    // ФИНАЛЬНЫЙ ПУЛ «3 БЛОКЕРА» (добор): частота приведена к контракту ~20 Гц (комментарий лимита
+    // «~10 минут на 20 Гц» и `KvRecordingService.rate = 20`), а углы суставов берутся в
+    // ПЕРЕИСПОЛЬЗУЕМЫЙ БУФЕР из пула `anglePool` через `GetJointAngles(buffer)` — без `new float[]`
+    // на сэмпл. Кадровый код вынесен в `SampleFrame(now)` и проверяется EditMode-тестами.
     /// <summary>Предел числа точек в одной записи: ~10 минут на 20 Гц.</summary>
     public const int MaxPoints = 12000;
 
-    /// <summary>Минимальный интервал между точками, с (50 Гц — быстрее ручного движения не нужно).</summary>
-    public const float MinPointIntervalSeconds = 0.02f;
+    /// <summary>Минимальный интервал между точками, с (20 Гц — как у живой записи KvRecordingService; быстрее ручного движения не нужно).</summary>
+    public const float MinPointIntervalSeconds = 0.05f;
 
     /// <summary>Сколько точек записано сейчас (для журнала и проверки предела).</summary>
     public int PointCount { get { return trajectory.Count; } }
@@ -59,32 +69,79 @@ public class TrajectoryRecorder : MonoBehaviour
             else StopRecording();
         }
 
-        if (isRecording && robot != null && robot.tcp != null)
-        {
-            // ПРЕДЕЛ И ПРОРЕЖИВАНИЕ (P2-9): без них список рос без границы, а `GetJointAngles()`
-            // создавал новый массив на каждый кадр.
-            if (trajectory.Count >= MaxPoints)
-            {
-                Debug.LogWarning("[TrajectoryRecorder] достигнут предел " + MaxPoints +
-                                 " точек — запись остановлена, дальше точки не добавляются");
-                StopRecording();
-                return;
-            }
-            if (lastPointTime >= 0f && Time.time - lastPointTime < MinPointIntervalSeconds) return;
-            lastPointTime = Time.time;
+        if (isRecording) SampleFrame(Time.time);
+    }
 
-            trajectory.Add(new TrajectoryPoint
-            {
-                time = Time.time - startTime,
-                position = robot.tcp.position,
-                rotation = robot.tcp.rotation,
-                jointAngles = robot.GetJointAngles()
-            });
+    /// <summary>
+    /// ОДИН КАДР ЗАПИСИ (вызывается из `Update`; вынесен, чтобы кадровая логика проверялась
+    /// EditMode-тестами). Порядок как в старом `Update`: сначала готовность робота, потом ПРЕДЕЛ
+    /// (остановка с сообщением), потом ЧАСТОТА по таймеру (~20 Гц), и только затем — сэмпл с
+    /// переиспользуемым буфером углов. Возвращает true, если точка добавлена.
+    /// </summary>
+    public bool SampleFrame(float now)
+    {
+        if (!isRecording || robot == null || robot.tcp == null) return false;
+
+        // ПРЕДЕЛ И ПРОРЕЖИВАНИЕ (P2-9): без них список рос без границы, а `GetJointAngles()`
+        // создавал новый массив на каждый кадр.
+        if (trajectory.Count >= MaxPoints)
+        {
+            Debug.LogWarning("[TrajectoryRecorder] достигнут предел " + MaxPoints +
+                             " точек — запись остановлена, дальше точки не добавляются");
+            StopRecording();
+            return false;
+        }
+        if (lastPointTime >= 0f && now - lastPointTime < MinPointIntervalSeconds) return false;
+        lastPointTime = now;
+
+        trajectory.Add(new TrajectoryPoint
+        {
+            time = now - startTime,
+            position = robot.tcp.position,
+            rotation = robot.tcp.rotation,
+            jointAngles = TakeAngles()
+        });
+        return true;
+    }
+
+    /// <summary>
+    /// БУФЕР УГЛОВ ДЛЯ СЭМПЛА (финальный пул «3 блокера»). ЧТО БЫЛО: `robot.GetJointAngles()`
+    /// создавал НОВЫЙ `float[]` на каждый сэмпл. ТЕПЕРЬ размер запрашивается без аллокаций
+    /// (`GetJointAngles(null)`), массив берётся из пула (углы прошлой записи) и заполняется в тот
+    /// же буфер; новый `float[]` — только при первом сэмпле записи или при смене числа суставов.
+    /// У каждой точки СВОЙ массив: общий буфер на все точки молча испортил бы запись.
+    /// </summary>
+    private float[] TakeAngles()
+    {
+        int count = robot.GetJointAngles(null);
+        for (int i = 0; i < anglePool.Count; i++)
+        {
+            float[] pooled = anglePool[i];
+            if (pooled.Length != count) continue;
+            anglePool.RemoveAt(i);
+            robot.GetJointAngles(pooled);
+            return pooled;
+        }
+
+        float[] fresh = new float[count];
+        robot.GetJointAngles(fresh);
+        return fresh;
+    }
+
+    /// <summary>Вернуть массивы углов текущей записи в пул перед очисткой — переиспользование вместо мусора.</summary>
+    private void RecycleAngles()
+    {
+        for (int i = 0; i < trajectory.Count; i++)
+        {
+            float[] angles = trajectory[i].jointAngles;
+            if (angles != null) anglePool.Add(angles);
         }
     }
 
     public void StartRecording()
     {
+        anglePool.Clear();   // несопоставимые буферы прошлых записей не тащим
+        RecycleAngles();     // углы прошлой записи — в пул, а не в мусор
         trajectory.Clear();
         isRecording = true;
         startTime = Time.time;

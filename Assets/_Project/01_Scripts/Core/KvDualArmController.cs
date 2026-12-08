@@ -289,6 +289,30 @@ namespace KazistovVv.Core
             return list.ToArray();
         }
 
+        /// <summary>
+        /// Углы суставов В БУФЕР ВЫЗЫВАЮЩЕГО (финальный пул «3 блокера»): тот же порядок значений,
+        /// что и в `GetJointAngles()`, но без `new List<float>`/`ToArray()` — буфер переиспользуется
+        /// записью траектории. Контракт базового метода: `buffer == null` или буфер мал → вернуть
+        /// требуемый размер.
+        /// </summary>
+        public override int GetJointAngles(float[] buffer)
+        {
+            int count = 0;
+            for (int i = 0; i < leftJoints.Length; i++)
+                if (leftJoints[i] != null) count++;
+            for (int i = 0; i < rightJoints.Length; i++)
+                if (rightJoints[i] != null) count++;
+            if (buffer == null || buffer.Length < count)
+                return count;
+
+            int index = 0;
+            for (int i = 0; i < leftJoints.Length; i++)
+                if (leftJoints[i] != null) buffer[index++] = leftJoints[i].localEulerAngles.y;
+            for (int i = 0; i < rightJoints.Length; i++)
+                if (rightJoints[i] != null) buffer[index++] = rightJoints[i].localEulerAngles.y;
+            return count;
+        }
+
         public override void SetActive(bool active)
         {
             base.SetActive(active);

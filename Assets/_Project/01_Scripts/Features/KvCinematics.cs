@@ -1144,6 +1144,7 @@ namespace KazistovVvFeatures
                 return T("vo.folder", "Папка записей") + ": " + voice.Folder;
             }, KvTheme.TextDim);
 
+            if (plot != null) plot.Dispose();   // пересборка вкладки: текстуру прежнего графика освобождаем
             plot = KvMiniPlot.Create(kit.Content, "VoicePlot", 420f, 110f);
             kit.Slider(T("vo.timeline", "Время видеоряда, с"), 0f, 120f, 0f, "0.0", delegate (float v)
             {

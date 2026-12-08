@@ -17,6 +17,16 @@ public class KeyboardController : MonoBehaviour
 
     void Update()
     {
+        // NRE-БЛОКЕР (ревью): без `InputManager` (старта ещё не было или объект уничтожен)
+        // обращение к `Instance.Movement` роняло кадр. Логируем причину и выключаем
+        // контроллер: без ввода ему нечего считать, а мёртвый Update не должен крутиться.
+        if (InputManager.Instance == null)
+        {
+            Debug.Log("[KeyboardController] InputManager недоступен — контроллер отключён");
+            enabled = false;
+            return;
+        }
+
         // Получаем вектор движения (WASD или левый стик) из вашей системы ввода
         Vector2 moveInput = InputManager.Instance.Movement; // вместо GetMovement()
         

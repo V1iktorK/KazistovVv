@@ -240,6 +240,12 @@ namespace KazistovVvFeatures
             if (PreRun != null) PreRun.Message -= OnServiceMessage;
             if (Mannequins != null) Mannequins.Message -= OnServiceMessage;
             if (LogTools != null) LogTools.Message -= OnServiceMessage;
+
+            // ОСВОБОДИТЬ GPU-ресурсы сервисов (пул «GPU-утечки»): материалы, корни и шаблоны —
+            // нативные объекты, их не видит сборщик мусора C#: без Dispose они переживают хаб.
+            if (Hands != null) Hands.Dispose();
+            if (Eyes != null) Eyes.Dispose();
+            if (Environment != null) Environment.Dispose();
         }
 
         /// <summary>

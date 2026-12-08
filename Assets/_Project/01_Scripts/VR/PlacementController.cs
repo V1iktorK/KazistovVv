@@ -22,6 +22,11 @@ public class PlacementController : MonoBehaviour
 
     void Update()
     {
+        // NRE-БЛОКЕР (ревью): ранний выход по образцу `PoseSelector` — без активного ввода
+        // и без индикатора лучу и постановке робота неоткуда взяться, а обращение к
+        // `indicator`/`InputManager.Instance` роняло кадр исключением.
+        if (InputManager.Instance == null || indicator == null) return;
+
         // Берем позицию и направление из активного InputProvider
         Vector3 pointerPos = InputManager.Instance.PointerPosition;
         Vector3 pointerDir = InputManager.Instance.PointerDirection;

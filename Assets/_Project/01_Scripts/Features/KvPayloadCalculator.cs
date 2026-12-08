@@ -553,6 +553,7 @@ namespace KazistovVvFeatures
 
             // --- график «нагрузка от расстояния»
             kit.Section(T("payload.graph", "Нагрузка от расстояния от базы"));
+            if (plot != null) plot.Dispose();   // пересборка вкладки: текстуру прежнего графика освобождаем
             plot = KvMiniPlot.Create(kit.Content, "PayloadPlot", 420f, 150f);
             UpdatePlot(true);
 
@@ -651,6 +652,7 @@ namespace KazistovVvFeatures
 
             image = GetComponent<RawImage>();
             texture = new Texture2D(width, height, TextureFormat.RGBA32, false);
+            texture.name = "KvMiniPlot_" + name;   // имя — для диагностики и тестов на утечки
             texture.wrapMode = TextureWrapMode.Clamp;
             texture.filterMode = FilterMode.Point;
             image.texture = texture;
@@ -746,6 +748,28 @@ namespace KazistovVvFeatures
             if (x < 0 || y < 0 || x >= width || y >= height) return;
             px[y * width + x] = color;
         }
+
+        /// <summary>Процедурная текстура графика (для диагностики и тестов на утечки).</summary>
+        public Texture2D Texture { get { return texture; } }
+
+        /// <summary>
+        /// ОСВОБОДИТЬ ТЕКСТУРУ (пул «GPU-утечки»). Текстура — нативный ресурс: сборщик мусора
+        /// C# её не видит, поэтому без явного уничтожения каждая пересборка вкладки оставляла
+        /// в памяти растровый буфер навсегда. В игре — отложенное Destroy, в редакторе —
+        /// DestroyImmediate (в EditMode `Destroy` даёт ошибку лога и объект остаётся).
+        /// </summary>
+        public void Dispose()
+        {
+            Texture2D owned = texture;
+            texture = null;
+            if (owned == null) return;
+            if (image != null) image.texture = null;
+            if (Application.isPlaying) UnityEngine.Object.Destroy(owned);
+            else UnityEngine.Object.DestroyImmediate(owned);
+        }
+
+        /// <summary>Уничтожение GameObject (пересборка вкладки/закрытие окна) освобождает текстуру.</summary>
+        private void OnDestroy() { Dispose(); }
 
         /// <summary>Подписи осей (текстом поверх графика — отдельными Text-элементами).</summary>
         public string AxisTitles { get { return xLabel + " / " + yLabel; } }

@@ -1021,4 +1021,25 @@ public class SixAxisController : RobotController
             angles[i] = jointTransforms[i] != null ? MeasureJointAngle(i) : 0f;
         return angles;
     }
+
+    /// <summary>
+    /// Углы суставов В БУФЕР ВЫЗЫВАЮЩЕГО (финальный пул «3 блокера»): тот же расчёт, что и в
+    /// `GetJointAngles()`, но без `new float[]` — буфер переиспользуется записью траектории.
+    /// Контракт базового метода: `buffer == null` или буфер мал → вернуть требуемый размер.
+    /// </summary>
+    public override int GetJointAngles(float[] buffer)
+    {
+        if (jointTransforms == null)
+            return 0;
+
+        ResolveRobotReferences();
+        EnsureAxisCache();
+        int count = jointTransforms.Length;
+        if (buffer == null || buffer.Length < count)
+            return count;
+
+        for (int i = 0; i < count; i++)
+            buffer[i] = jointTransforms[i] != null ? MeasureJointAngle(i) : 0f;
+        return count;
+    }
 }

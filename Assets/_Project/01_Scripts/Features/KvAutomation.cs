@@ -786,6 +786,10 @@ namespace KazistovVvFeatures
                     return true;
                 case "run": return RunSelected(stmt.line);
                 case "pause":
+                    // NRE-БЛОКЕР (ревью): `flow` не проверялся — макрос с командой «пауза»,
+                    // запущенный до подключения потока робота, ронял весь кадр исключением.
+                    // Паттерн — как в RunHome/RunMoveTo/RunSelected: ошибка макроса, а не падение.
+                    if (flow == null) { Fail(stmt.line, "робот не определён — пауза невозможна"); return false; }
                     if (flow.Motion != null) flow.Motion.SetPaused(!flow.Motion.Paused);
                     return true;
                 case "select": return SelectVariant((int)n0, stmt.line);

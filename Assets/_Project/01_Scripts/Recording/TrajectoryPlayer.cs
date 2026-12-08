@@ -35,6 +35,19 @@ public class TrajectoryPlayer : MonoBehaviour
         public void Play()
     {
         if (isPlaying) return; // <-- добавь
+        // NRE-БЛОКЕР (ревью): записи или робота может не быть (компонент добавлен вручную,
+        // сцена не докомплектована) — раньше `recorder.GetTrajectory()` и `robot.SetTarget`
+        // роняли кадр исключением. Диагностика оператору и выход без запуска воспроизведения.
+        if (recorder == null)
+        {
+            Debug.LogError("[TrajectoryPlayer] recorder не назначен — воспроизведение невозможно");
+            return;
+        }
+        if (robot == null)
+        {
+            Debug.LogError("[TrajectoryPlayer] робот не назначен — воспроизведение невозможно");
+            return;
+        }
         trajectory = recorder.GetTrajectory();
         if (trajectory == null || trajectory.Count < 2) return;
 

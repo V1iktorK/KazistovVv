@@ -525,4 +525,21 @@ public class SCARAController : RobotController
             joint3 != null ? joint3.localPosition.y : 0f
         };
     }
+
+    /// <summary>
+    /// Углы суставов В БУФЕР ВЫЗЫВАЮЩЕГО (финальный пул «3 блокера»): те же три значения, что и в
+    /// `GetJointAngles()`, но без `new float[]` — буфер переиспользуется записью траектории.
+    /// Контракт базового метода: `buffer == null` или буфер мал → вернуть требуемый размер.
+    /// </summary>
+    public override int GetJointAngles(float[] buffer)
+    {
+        const int count = 3;
+        if (buffer == null || buffer.Length < count)
+            return count;
+
+        buffer[0] = lastAngle1;
+        buffer[1] = lastAngle2;
+        buffer[2] = joint3 != null ? joint3.localPosition.y : 0f;
+        return count;
+    }
 }

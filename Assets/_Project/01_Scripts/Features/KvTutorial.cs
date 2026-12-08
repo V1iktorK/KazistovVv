@@ -43,6 +43,96 @@ namespace KazistovVvFeatures
 
         public event Action<string> Message;
 
+        // ================================================================= §36 (F1): ТУРЫ
+        // Раньше обучение было одно (4 шага). Теперь туров ЧЕТЫРЕ, и прогресс каждого
+        // хранится ОТДЕЛЬНО: «Основы» (как было), «Траектории», «Зоны», «ROS и сеть».
+        // Ключи PlayerPrefs «Основ» оставлены без изменений — внешний код, который читает
+        // Completed/StartedNotFinished/SavedStep, продолжает работать как раньше.
+
+        /// <summary>Тур обучения (§36, F1).</summary>
+        public enum KvTour
+        {
+            Basics = 0,
+            Trajectories = 1,
+            Zones = 2,
+            Ros = 3
+        }
+
+        /// <summary>Ключ PlayerPrefs: выбранный тур.</summary>
+        public const string TourPrefsKey = "KazistovVv.Tutorial.Tour";
+
+        private static KvTour selectedTour = KvTour.Basics;
+        private static bool tourLoaded;
+
+        /// <summary>Выбранный тур (запоминается между запусками).</summary>
+        public static KvTour SelectedTour
+        {
+            get
+            {
+                if (!tourLoaded)
+                {
+                    tourLoaded = true;
+                    selectedTour = (KvTour)Mathf.Clamp(
+                        PlayerPrefs.GetInt(TourPrefsKey, (int)KvTour.Basics), 0, 3);
+                }
+                return selectedTour;
+            }
+            set
+            {
+                tourLoaded = true;
+                selectedTour = value;
+                PlayerPrefs.SetInt(TourPrefsKey, (int)value);
+                PlayerPrefs.Save();
+                Debug.Log("[§36/F1] тур обучения: «" + TourLabel(value) + "»");
+            }
+        }
+
+        public static string TourLabel(KvTour tour)
+        {
+            switch (tour)
+            {
+                case KvTour.Trajectories: return "Работа с траекториями";
+                case KvTour.Zones: return "Работа с зонами";
+                case KvTour.Ros: return "ROS и сеть";
+                default: return "Основы";
+            }
+        }
+
+        /// <summary>Ключи прогресса конкретного тура (у «Основ» — исторические ключи).</summary>
+        public static string StepKeyFor(KvTour tour)
+        {
+            return tour == KvTour.Basics ? StepPrefsKey : StepPrefsKey + "." + (int)tour;
+        }
+
+        public static string DoneKeyFor(KvTour tour)
+        {
+            return tour == KvTour.Basics ? DonePrefsKey : DonePrefsKey + "." + (int)tour;
+        }
+
+        public static string ActiveKeyFor(KvTour tour)
+        {
+            return tour == KvTour.Basics ? ActivePrefsKey : ActivePrefsKey + "." + (int)tour;
+        }
+
+        /// <summary>Пройден ли тур (прогресс каждого тура хранится отдельно).</summary>
+        public static bool TourCompleted(KvTour tour)
+        {
+            return PlayerPrefs.GetInt(DoneKeyFor(tour), 0) != 0;
+        }
+
+        /// <summary>Сводка прогресса по всем турам (для отчёта и меню).</summary>
+        public static string ToursSummary()
+        {
+            System.Text.StringBuilder sb = new System.Text.StringBuilder();
+            for (int i = 0; i < 4; i++)
+            {
+                KvTour tour = (KvTour)i;
+                if (i > 0) sb.Append(" · ");
+                sb.Append(TourLabel(tour)).Append(TourCompleted(tour) ? ": пройден" : ": не пройден");
+            }
+            return sb.ToString();
+        }
+
         /// <summary>Один шаг обучения.</summary>
         private class Step
         {
@@ -71,14 +161,17 @@ namespace KazistovVvFeatures
         public KvHintCard Card { get { return card; } }
 
         /// <summary>Обучение пройдено до конца (сохраняется между запусками).</summary>
-        public static bool Completed { get { return PlayerPrefs.GetInt(DonePrefsKey, 0) != 0; } }
+        public static bool Completed { get { return PlayerPrefs.GetInt(DoneKeyFor(SelectedTour), 0) != 0; } }
         /// <summary>Обучение было начато, но не закончено.</summary>
         public static bool StartedNotFinished
         {
-            get { return PlayerPrefs.GetInt(ActivePrefsKey, 0) != 0 && !Completed; }
+            get
+            {
+                return PlayerPrefs.GetInt(ActiveKeyFor(SelectedTour), 0) != 0 && !Completed;
+            }
         }
         /// <summary>Сохранённый шаг (для «продолжить позже»).</summary>
-        public static int SavedStep { get { return PlayerPrefs.GetInt(StepPrefsKey, 0); } }
+        public static int SavedStep { get { return PlayerPrefs.GetInt(StepKeyFor(SelectedTour), 0); } }
 
         // ================================================================== сборка
 
@@ -87,6 +180,11 @@ namespace KazistovVvFeatures
             flow = controller;
             BuildSteps();
 
+            // §36 (F1): шаги новых туров засчитываются по выполненным командам интерфейса —
+            // подписка с защитой от двойной (обучение может пересобираться).
+            KazistovVvUI.KvCommands.Executed -= OnCommandExecuted;
+            KazistovVvUI.KvCommands.Executed += OnCommandExecuted;
+
             canvas = KvOverlayKit.CreateCanvas(transform, "KvTutorialCanvas", sortingOrder);
             canvasRect = (RectTransform)canvas.transform;
             card = KvHintCard.Create(canvasRect);
@@ -94,9 +192,43 @@ namespace KazistovVvFeatures
             highlight.gameObject.SetActive(false);
         }
 
+        /// <summary>
+        /// ПАРНАЯ ОТПИСКА (пул «статические подписки»): `Build()` подписывается на
+        /// статическое `KvCommands.Executed`, а статическое событие живёт дольше сцены —
+        /// без снятия подписки уничтоженный компонент оставался бы обработчиком и держался
+        /// бы в списке рассылки навсегда (утечка между сессиями). `OnDisable` покрывает
+        /// выключение объекта, `OnDestroy` — уничтожение; отписка идемпотентна.
+        /// Образец пары — `KvStatusBar.OnDestroy` / `KvModeBadge.OnDestroy`.
+        /// </summary>
+        private void OnDisable()
+        {
+            KazistovVvUI.KvCommands.Executed -= OnCommandExecuted;
+        }
+
+        private void OnDestroy()
+        {
+            KazistovVvUI.KvCommands.Executed -= OnCommandExecuted;
+        }
+
         private void BuildSteps()
         {
             steps.Clear();
+
+            // §36 (F1). Набор шагов зависит от ВЫБРАННОГО ТУРА. «Основы» — ровно те же
+            // четыре шага, что и раньше (закрытый фикс этапа 2 не тронут); остальные туры
+            // («Траектории», «Зоны», «ROS и сеть») добавляются ниже и имеют свой прогресс.
+            switch (SelectedTour)
+            {
+                case KvTour.Trajectories:
+                    BuildTrajectoryTour();
+                    return;
+                case KvTour.Zones:
+                    BuildZoneTour();
+                    return;
+                case KvTour.Ros:
+                    BuildRosTour();
+                    return;
+            }
 
             steps.Add(new Step
             {
@@ -163,6 +295,105 @@ namespace KazistovVvFeatures
 
         private bool enteredMoveMode;
 
+        // ------------------------------------------------------------------ §36 (F1): туры
+        /// <summary>Последняя выполненная команда интерфейса — по ней засчитываются шаги туров.</summary>
+        private string lastCommand = "";
+
+        private void OnCommandExecuted(string id)
+        {
+            lastCommand = id;
+        }
+
+        /// <summary>Шаг тура, который засчитывается выполнением команды `id`.</summary>
+        private Step CommandStep(string titleKey, string text, string commandId, string hotkey,
+            string highlight)
+        {
+            string wanted = commandId;
+            return new Step
+            {
+                TitleKey = titleKey,
+                TextKey = text,
+                HighlightCommand = string.IsNullOrEmpty(highlight) ? commandId : highlight,
+                Hotkey = hotkey,
+                Done = delegate { return lastCommand == wanted; }
+            };
+        }
+
+        /// <summary>Шаг тура, который засчитывается открытием вкладки верстака.</summary>
+        private static Step TabStep(string titleKey, string text, string tabKey, string hotkey,
+            string highlight)
+        {
+            string wanted = tabKey;
+            return new Step
+            {
+                TitleKey = titleKey,
+                TextKey = text,
+                HighlightCommand = highlight,
+                Hotkey = hotkey,
+                Done = delegate
+                {
+                    KvWorkbenchWindow window = KvWorkbenchWindow.Instance;
+                    return window != null && window.Visible && window.ActiveKey == wanted;
+                }
+            };
+        }
+
+        /// <summary>§36 (F1). Тур «Работа с траекториями»: от точки до сравнения вариантов.</summary>
+        private void BuildTrajectoryTour()
+        {
+            steps.Add(CommandStep("tut.tr.title1",
+                "Выберите точку целью инструмента (Z + ЛКМ) — появятся варианты траекторий.",
+                "point.select", "Z + ЛКМ", "point.select"));
+            steps.Add(CommandStep("tut.tr.title2",
+                "Подтвердите траекторию (X + ЛКМ) — останется один фантом и откроется пуск.",
+                "path.select", "X + ЛКМ", "path.select"));
+            steps.Add(TabStep("tut.tr.title3",
+                "Откройте верстак (F2) и вкладку «Сглаживание» — там форма пути и плавность.",
+                "smooth", "F2 · вкладка «Сглаживание»", "post.smooth"));
+            steps.Add(TabStep("tut.tr.title4",
+                "Вкладка «Таблица траекторий» (§36): сортировка по колонкам, подсветка лучших " +
+                "и выгрузка CSV — сравните все варианты в одной таблице.",
+                "trajtable", "F2 · вкладка «Таблица траекторий»", ""));
+            steps.Add(TabStep("tut.tr.title5",
+                "Вкладка «Задачи и поиск» (§36): автопоиск лучшей конфигурации по критерию " +
+                "«время / энергия / зазор».",
+                "tasks", "F2 · вкладка «Задачи и поиск»", ""));
+        }
+
+        /// <summary>§36 (F1). Тур «Работа с зонами»: зона запрета и её влияние на пуск.</summary>
+        private void BuildZoneTour()
+        {
+            steps.Add(CommandStep("tut.zone.title1",
+                "Поставьте зону запрета вокруг препятствия: «Зоны → Коробка».",
+                "zone.box", "меню «Зоны»", "zone.box"));
+            steps.Add(CommandStep("tut.zone.title2",
+                "Откройте панель зон — видно список зон и их размеры.",
+                "zone.panel", "кнопка «Зоны»", "zone.panel"));
+            steps.Add(TabStep("tut.zone.title3",
+                "Вкладка «Проверка перед пуском»: замечания по траектории и подтверждение оператора.",
+                "validate", "F2 · вкладка «Проверка»", "valid.run"));
+            steps.Add(CommandStep("tut.zone.title4",
+                "Запустите пуск с проверкой — робот пойдёт только после подтверждения.",
+                "valid.run", "кнопка «ПУСК с проверкой»", "valid.run"));
+        }
+
+        /// <summary>§36 (F1). Тур «ROS и сеть»: мост, дашборд и мобильный пульт.</summary>
+        private void BuildRosTour()
+        {
+            steps.Add(TabStep("tut.ros.title1",
+                "Вкладка «Сеть и совместная работа»: роли, участники и обмен состоянием.",
+                "net", "F2 · вкладка «Сеть»", ""));
+            steps.Add(CommandStep("tut.ros.title2",
+                "Панель «ROS Bridge» (§36/E1): топики, латентность и подключение к ROS-TCP-Connector.",
+                "ros.panel", "меню «Сервис → ROS»", ""));
+            steps.Add(CommandStep("tut.ros.title3",
+                "Подключите мост ROS кнопкой — состояние робота начинает публиковаться.",
+                "ros.connect", "кнопка «Подключить»", ""));
+            steps.Add(CommandStep("tut.ros.title4",
+                "Включите веб-дашборд: состояние робота видно в браузере на 127.0.0.1.",
+                "web.server", "кнопка «Веб-дашборд»", "web.server"));
+        }
+
         // ================================================================== управление обучением
 
         /// <summary>Начать (или продолжить) обучение.</summary>
@@ -177,15 +408,15 @@ namespace KazistovVvFeatures
             stepIndex = resume ? Mathf.Clamp(SavedStep, 0, Mathf.Max(0, steps.Count - 1)) : 0;
             if (!resume)
             {
-                PlayerPrefs.SetInt(DonePrefsKey, 0);
-                PlayerPrefs.SetInt(StepPrefsKey, 0);
+                PlayerPrefs.SetInt(DoneKeyFor(SelectedTour), 0);
+                PlayerPrefs.SetInt(StepKeyFor(SelectedTour), 0);
             }
-            PlayerPrefs.SetInt(ActivePrefsKey, 1);
+            PlayerPrefs.SetInt(ActiveKeyFor(SelectedTour), 1);
             PlayerPrefs.Save();
 
             ShowCurrentStep();
-            Report("туториал: шаг " + (stepIndex + 1) + " из " + steps.Count +
-                   (resume ? " (продолжение)" : ""));
+            Report("туториал «" + TourLabel(SelectedTour) + "»: шаг " + (stepIndex + 1) + " из " +
+                   steps.Count + (resume ? " (продолжение)" : ""));
         }
 
         /// <summary>Тумблер по клавише F3: включить/выключить обучение.</summary>
@@ -203,7 +434,7 @@ namespace KazistovVvFeatures
             captionMode = false;
             if (card != null) card.Hide();
             if (highlight != null) highlight.SetTarget(null);
-            PlayerPrefs.SetInt(StepPrefsKey, stepIndex);
+            PlayerPrefs.SetInt(StepKeyFor(SelectedTour), stepIndex);
             PlayerPrefs.Save();
             Report("туториал прерван (" + why + ") · прогресс сохранён, шаг " + (stepIndex + 1) +
                    " — «Продолжить обучение»");
@@ -212,8 +443,8 @@ namespace KazistovVvFeatures
         /// <summary>Начать обучение заново (кнопка после завершения).</summary>
         public void RestartTutorial()
         {
-            PlayerPrefs.SetInt(DonePrefsKey, 0);
-            PlayerPrefs.SetInt(StepPrefsKey, 0);
+            PlayerPrefs.SetInt(DoneKeyFor(SelectedTour), 0);
+            PlayerPrefs.SetInt(StepKeyFor(SelectedTour), 0);
             PlayerPrefs.Save();
             StartTutorial(false);
         }
@@ -221,8 +452,8 @@ namespace KazistovVvFeatures
         private void Complete()
         {
             active = false;
-            PlayerPrefs.SetInt(DonePrefsKey, 1);
-            PlayerPrefs.SetInt(StepPrefsKey, steps.Count);
+            PlayerPrefs.SetInt(DoneKeyFor(SelectedTour), 1);
+            PlayerPrefs.SetInt(StepKeyFor(SelectedTour), steps.Count);
             PlayerPrefs.Save();
 
             if (card != null)
@@ -275,7 +506,7 @@ namespace KazistovVvFeatures
 
             card.Show();
             AimHighlight(step);
-            PlayerPrefs.SetInt(StepPrefsKey, stepIndex);
+            PlayerPrefs.SetInt(StepKeyFor(SelectedTour), stepIndex);
             PlayerPrefs.Save();
         }
 

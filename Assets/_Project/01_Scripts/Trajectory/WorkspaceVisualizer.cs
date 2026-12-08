@@ -106,6 +106,7 @@ public class WorkspaceVisualizer : MonoBehaviour
         public GameObject root;
         public Material surfaceMat;
         public readonly List<Material> lineMats = new List<Material>();
+        public readonly List<Mesh> meshes = new List<Mesh>();   // меши FinishMesh — наши, уничтожаем
         public string signature = "";
         public bool scara;
         public Vector3 center;            // центр купола (ось 1) / база SCARA
@@ -251,7 +252,19 @@ public class WorkspaceVisualizer : MonoBehaviour
     {
         DestroyZones();
         DestroyRings();
-        if (panelRoot != null) Destroy(panelRoot);
+        if (panelRoot != null) { DestroyOwned(panelRoot); panelRoot = null; }
+    }
+
+    /// <summary>
+    /// Удаление СОЗДАННОГО ресурса: в игре — отложенное `Destroy`, в редакторе —
+    /// `DestroyImmediate` (в EditMode `Destroy` даёт ошибку лога «Destroy may not be called
+    /// from edit mode», и объект остаётся висеть).
+    /// </summary>
+    private static void DestroyOwned(UnityEngine.Object resource)
+    {
+        if (resource == null) return;
+        if (Application.isPlaying) Object.Destroy(resource);
+        else Object.DestroyImmediate(resource);
     }
 
     /// <summary>
@@ -610,6 +623,7 @@ public class WorkspaceVisualizer : MonoBehaviour
         go.transform.SetParent(z.root.transform, false);
         var mf = go.AddComponent<MeshFilter>();
         mf.sharedMesh = mesh;
+        z.meshes.Add(mesh);   // учёт: меш — нативный ресурс, уничтожение корня его НЕ освобождает
         var mr = go.AddComponent<MeshRenderer>();
         mr.sharedMaterial = mat;
         mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
@@ -642,8 +656,14 @@ public class WorkspaceVisualizer : MonoBehaviour
         lr.widthMultiplier = Mathf.Max(0.002f, workspaceLineWidth);
         Material zoneLineMaterial = KazistovVvFeatures.KvRenderPipelineShaders.CreateLine(
             "Материал_зоны", Color.white);
-        if (zoneLineMaterial != null) lr.material = zoneLineMaterial;
-        if (lr.material != null) z.lineMats.Add(lr.material);
+        // `sharedMaterial`, а не `.material`: геттер `.material` в EditMode создаёт копию
+        // (и пишет в консоль про утечку), а копия тогда оставалась бы у нас НЕУЧТЁННОЙ —
+        // уничтожаться должна ИМЕННО созданная нами строка (пул «GPU-утечки»).
+        if (zoneLineMaterial != null)
+        {
+            lr.sharedMaterial = zoneLineMaterial;
+            z.lineMats.Add(zoneLineMaterial);
+        }
         Color c = new Color(color.r, color.g, color.b, Mathf.Clamp01(alpha));
         lr.startColor = c;
         lr.endColor = c;
@@ -674,8 +694,14 @@ public class WorkspaceVisualizer : MonoBehaviour
         lr.widthMultiplier = Mathf.Max(0.002f, workspaceLineWidth) * 0.8f;
         Material zoneLineMaterial = KazistovVvFeatures.KvRenderPipelineShaders.CreateLine(
             "Материал_зоны", Color.white);
-        if (zoneLineMaterial != null) lr.material = zoneLineMaterial;
-        if (lr.material != null) z.lineMats.Add(lr.material);
+        // `sharedMaterial`, а не `.material`: геттер `.material` в EditMode создаёт копию
+        // (и пишет в консоль про утечку), а копия тогда оставалась бы у нас НЕУЧТЁННОЙ —
+        // уничтожаться должна ИМЕННО созданная нами строка (пул «GPU-утечки»).
+        if (zoneLineMaterial != null)
+        {
+            lr.sharedMaterial = zoneLineMaterial;
+            z.lineMats.Add(zoneLineMaterial);
+        }
         Color c = new Color(color.r, color.g, color.b, Mathf.Clamp01(alpha));
         lr.startColor = c;
         lr.endColor = new Color(c.r, c.g, c.b, c.a * 0.35f);
@@ -810,10 +836,15 @@ public class WorkspaceVisualizer : MonoBehaviour
     {
         foreach (Zone z in zones)
         {
+            if (z.root != null) { DestroyOwned(z.root); z.root = null; }
             for (int i = 0; i < z.lineMats.Count; i++)
-                if (z.lineMats[i] != null) Destroy(z.lineMats[i]);
-            if (z.surfaceMat != null) Destroy(z.surfaceMat);
-            if (z.root != null) Destroy(z.root);
+                if (z.lineMats[i] != null) DestroyOwned(z.lineMats[i]);
+            if (z.surfaceMat != null) DestroyOwned(z.surfaceMat);
+            // Меши FinishMesh — нативные ресурсы (пул «GPU-утечки»): уничтожение корня их
+            // НЕ освобождает, поэтому списываем и уничтожаем явно — иначе каждая пересборка
+            // зоны оставляла в памяти по три-четыре меша навсегда.
+            for (int i = 0; i < z.meshes.Count; i++)
+                if (z.meshes[i] != null) DestroyOwned(z.meshes[i]);
         }
         zones.Clear();
         warnedNoRobot = false;
@@ -878,9 +909,9 @@ public class WorkspaceVisualizer : MonoBehaviour
     {
         foreach (JointRing r in rings)
         {
-            if (r.mat != null) Destroy(r.mat);
-            if (r.edgeMat != null) Destroy(r.edgeMat);
-            if (r.go != null) Destroy(r.go);
+            if (r.mat != null) DestroyOwned(r.mat);
+            if (r.edgeMat != null) DestroyOwned(r.edgeMat);
+            if (r.go != null) DestroyOwned(r.go);
         }
         rings.Clear();
     }

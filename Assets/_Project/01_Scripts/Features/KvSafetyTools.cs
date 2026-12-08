@@ -561,7 +561,12 @@ namespace KazistovVvFeatures
             float[] torque;
             float[] load;
             Vector3 toolForce;
-            if (!stage3.Payload.JointTorques(q, PayloadMass(), out torque, out load, out toolForce))
+            // NRE-БЛОКЕР (ревью): `stage3` мог быть не привязан (хаб ещё не создан или
+            // уничтожен) — тогда `stage3.Payload` ронял кадр. Повторяем паттерн GravityTorque:
+            // хаб берётся из привязки либо из `Current`, и без модели нагрузки просто выходим.
+            KvStageHub3 h = stage3 ?? KvStageHub3.Current;
+            if (h == null || h.Payload == null) return;
+            if (!h.Payload.JointTorques(q, PayloadMass(), out torque, out load, out toolForce))
                 return;
 
             int worst = 0;
