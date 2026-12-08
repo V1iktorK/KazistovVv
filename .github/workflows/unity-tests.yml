@@ -139,9 +139,10 @@ jobs:
   # ==============================================================================================
   editmode-tests:
     name: "EditMode-тесты"
-    # Безпарольный вариант (владелец, 08.12): Linux-раннер + Docker game-ci — UNITY_LICENSE (.ulf)
-    # достаточен, UNITY_EMAIL/PASSWORD не нужны. Windows-раннеры game-ci требуют email+пароль.
-    runs-on: ubuntu-latest
+    # Безпарольный вариант (владелец, 08.12): self-hosted раннер на машине с активированной
+    # лицензией Unity + прямой запуск Unity.exe. Docker game-ci отвергает локальную лицензию
+    # («Machine bindings don't match»), а Windows-раннеры game-ci требуют UNITY_EMAIL+PASSWORD.
+    runs-on: [self-hosted, unity]
     timeout-minutes: 90
     # ЗАВИСИМОСТИ ОТ static-checks НЕТ СПЕЦИАЛЬНО (11.11.2026). Раньше было `needs:
     # [static-checks]`, и одна гигиеническая придирка (лишний файл в Assets) ОТМЕНЯЛА прогон
@@ -196,28 +197,44 @@ jobs:
           Write-Host "::error::Настройте секреты (Settings → Secrets and variables → Actions) и перезапустите."
           exit 1
 
-      - name: "EditMode-тесты"
+      - name: "EditMode-тесты (локальный Unity, без пароля)"
         id: tests
-        uses: game-ci/unity-test-runner@v4
-        env:
-          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
-          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
-          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
-        with:
-          unityVersion: ${{ env.UNITY_VERSION }}
-          testMode: EditMode
-          artifactsPath: test-results-editmode
-          githubToken: ${{ secrets.GITHUB_TOKEN }}
-          checkName: "EditMode итог"
-          coverageOptions: 'generateAdditionalMetrics;generateTestReferences'
-          # P4-6 (12.11.2026): на каждый коммит — только быстрые тесты. Полный набор (включая Slow)
-# идёт ночью (.github/workflows/nightly.yml) и вручную. Категории — см. KvTestCategories.cs.
-          # Проверка полноты разметки: KvP4FixTests.P4_6_TestFixtures_AreCategorised.
-          customParameters: -nographics -testCategory Fast
+        shell: pwsh
+        run: |
+          # Безпарольный вариант: локальный Unity с активированной лицензией, без game-ci/Docker.
+          $unity = "C:\Program Files\Unity\Hub\Editor\${{ env.UNITY_VERSION }}\Editor\Unity.exe"
+          if (-not (Test-Path $unity)) {
+            Write-Host "::error::Unity не найден: $unity — тесты НЕ выполнены"
+            exit 1
+          }
+          New-Item -ItemType Directory -Force -Path test-results-editmode | Out-Null
+          & $unity -batchmode -projectPath "${{ github.workspace }}" -runTests -testPlatform EditMode `
+                   -testCategory Fast -nographics `
+                   -enableCodeCoverage -coverageOptions "generateAdditionalMetrics;generateTestReferences" `
+                   -coverageResultsPath "${{ github.workspace }}\CodeCoverage" `
+                   -testResults "${{ github.workspace }}\test-results-editmode\editmode-results.xml" `
+                   -logFile "${{ github.workspace }}\test-results-editmode\editmode.log"
+          $code = $LASTEXITCODE
+          Write-Host "код возврата Unity: $code (0/2 — прогон завершён, вердикт по XML)"
+          $results = "${{ github.workspace }}\test-results-editmode\editmode-results.xml"
+          if (-not (Test-Path $results)) {
+            Write-Host "::error::Unity не создал XML результатов — прогон не состоялся"
+            exit 1
+          }
+          $xml = [xml](Get-Content $results)
+          $run = $xml.'test-run'
+          Write-Host "ИТОГ: всего=$($run.total) пройдено=$($run.passed) провалено=$($run.failed) inconclusive=$($run.inconclusive) пропущено=$($run.skipped)"
+          if ([int]$run.failed -gt 0) {
+            Write-Host "::error::Есть проваленные тесты: $($run.failed)"
+            exit 1
+          }
 
       - name: "Отчёт тестов в аннотациях PR"
         uses: dorny/test-reporter@v1
         if: always()
+        # Декорация отчёта — вспомогательная. dorny/test-reporter — docker-шаг: на self-hosted
+        # раннере без Docker он не поднимется, артефакты и вердикт важнее. Не блокируем джобу.
+        continue-on-error: true
         with:
           name: "EditMode (NUnit)"
           path: 'test-results-editmode/**/*.xml'
