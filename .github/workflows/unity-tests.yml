@@ -139,7 +139,9 @@ jobs:
   # ==============================================================================================
   editmode-tests:
     name: "EditMode-тесты"
-    runs-on: windows-latest
+    # Безпарольный вариант (владелец, 08.12): Linux-раннер + Docker game-ci — UNITY_LICENSE (.ulf)
+    # достаточен, UNITY_EMAIL/PASSWORD не нужны. Windows-раннеры game-ci требуют email+пароль.
+    runs-on: ubuntu-latest
     timeout-minutes: 90
     # ЗАВИСИМОСТИ ОТ static-checks НЕТ СПЕЦИАЛЬНО (11.11.2026). Раньше было `needs:
     # [static-checks]`, и одна гигиеническая придирка (лишний файл в Assets) ОТМЕНЯЛА прогон

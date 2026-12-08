@@ -41,7 +41,9 @@ jobs:
   # ------------------------------------------------------------------ 1. EditMode, полный прогон
   editmode-full:
     name: "EditMode (полный)"
-    runs-on: windows-latest
+    # Безпарольный вариант (владелец, 08.12): Linux-раннер + Docker game-ci — UNITY_LICENSE (.ulf)
+    # достаточен, UNITY_EMAIL/PASSWORD не нужны.
+    runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
