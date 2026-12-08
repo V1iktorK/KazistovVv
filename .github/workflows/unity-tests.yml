@@ -208,13 +208,19 @@ jobs:
             exit 1
           }
           New-Item -ItemType Directory -Force -Path test-results-editmode | Out-Null
-          & $unity -batchmode -projectPath "${{ github.workspace }}" -runTests -testPlatform EditMode `
-                   -testCategory Fast -nographics `
-                   -enableCodeCoverage -coverageOptions "generateAdditionalMetrics;generateTestReferences" `
-                   -coverageResultsPath "${{ github.workspace }}\CodeCoverage" `
-                   -testResults "${{ github.workspace }}\test-results-editmode\editmode-results.xml" `
-                   -logFile "${{ github.workspace }}\test-results-editmode\editmode.log"
-          $code = $LASTEXITCODE
+          # ВАЖНО: в неинтерактивном pwsh вызов `&` НЕ ждёт GUI-приложение (Unity.exe) —
+          # шаг завершался сразу и не видел XML. Start-Process -Wait гарантирует ожидание.
+          $argList = @(
+            '-batchmode', '-projectPath', '${{ github.workspace }}',
+            '-runTests', '-testPlatform', 'EditMode',
+            '-testCategory', 'Fast', '-nographics',
+            '-enableCodeCoverage', '-coverageOptions', 'generateAdditionalMetrics;generateTestReferences',
+            '-coverageResultsPath', '${{ github.workspace }}\CodeCoverage',
+            '-testResults', '${{ github.workspace }}\test-results-editmode\editmode-results.xml',
+            '-logFile', '${{ github.workspace }}\test-results-editmode\editmode.log'
+          )
+          $proc = Start-Process -FilePath $unity -ArgumentList $argList -NoNewWindow -Wait -PassThru
+          $code = $proc.ExitCode
           Write-Host "код возврата Unity: $code (0/2 — прогон завершён, вердикт по XML)"
           $results = "${{ github.workspace }}\test-results-editmode\editmode-results.xml"
           if (-not (Test-Path $results)) {
