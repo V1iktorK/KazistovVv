@@ -300,8 +300,8 @@ jobs:
           # Он сам завершает редактор кодом возврата (0 — прошло, 2 — провалы).
           $unity = 'C:\Program Files\Unity\Hub\Editor\${{ env.UNITY_VERSION }}\Editor\Unity.exe'
           if (-not (Test-Path $unity)) {
-            Write-Host "::warning::Unity не найден на раннере по пути $unity — шаг пропущен"
-            exit 0
+            Write-Host "::error::Unity не найден: $unity — Е2Е НЕ выполнен (раньше молча пропускался)"
+            exit 1
           }
           & $unity -batchmode -projectPath "${{ github.workspace }}" `
                    -executeMethod KvE2eSettingsDiag.Run `

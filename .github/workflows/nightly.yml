@@ -50,10 +50,16 @@ jobs:
 
       - uses: actions/cache@v4
         with:
-          path: Library
-          key: Library-nightly-${{ runner.os }}-${{ env.UNITY_VERSION }}-${{ hashFiles('Packages/packages-lock.json', 'ProjectSettings/ProjectVersion.txt') }}
+          # P4-5 (перенесено из unity-tests 08.12): ВЕСЬ Library (25+ ГБ) не влезает
+          # в лимит кэша 10 ГБ и НИКОГДА не сохранялся — кэшируем только подмножество.
+          path: |
+            Library/PackageCache
+            Library/ArtifactDB
+            Library/ScriptAssemblies
+            Library/ShaderCache
+          key: Library-subset-nightly-${{ runner.os }}-${{ env.UNITY_VERSION }}-${{ hashFiles('Packages/packages-lock.json', 'ProjectSettings/ProjectVersion.txt') }}
           restore-keys: |
-            Library-${{ runner.os }}-${{ env.UNITY_VERSION }}-
+            Library-subset-${{ runner.os }}-${{ env.UNITY_VERSION }}-
 
       - name: "Проверка лицензии"
         id: license
@@ -122,10 +128,16 @@ jobs:
 
       - uses: actions/cache@v4
         with:
-          path: Library
-          key: Library-nightly-${{ runner.os }}-${{ env.UNITY_VERSION }}-${{ hashFiles('Packages/packages-lock.json', 'ProjectSettings/ProjectVersion.txt') }}
+          # P4-5 (перенесено из unity-tests 08.12): ВЕСЬ Library (25+ ГБ) не влезает
+          # в лимит кэша 10 ГБ и НИКОГДА не сохранялся — кэшируем только подмножество.
+          path: |
+            Library/PackageCache
+            Library/ArtifactDB
+            Library/ScriptAssemblies
+            Library/ShaderCache
+          key: Library-subset-nightly-${{ runner.os }}-${{ env.UNITY_VERSION }}-${{ hashFiles('Packages/packages-lock.json', 'ProjectSettings/ProjectVersion.txt') }}
           restore-keys: |
-            Library-${{ runner.os }}-${{ env.UNITY_VERSION }}-
+            Library-subset-${{ runner.os }}-${{ env.UNITY_VERSION }}-
 
       - name: "PlayMode-тесты"
         uses: game-ci/unity-test-runner@v4
