@@ -303,13 +303,24 @@ namespace KazistovVvTests
             KazistovVvUIManager ui = host.AddComponent<KazistovVvUIManager>();
             KvStageHub4.RegisterCommands(ui);
 
+            // СРЕДОЗАВИСИМОСТЬ (вердикт раунд 2, позиция A): ветка команд графики зависит
+            // от наличия графики в среде — ассертим фактическую ветку по окружению,
+            // чтобы тест не зависел от флага запуска (-nographics).
+            string graphicsExpect = KazistovVvFeatures.KvGraphics.Available
+                ? "выполнена"
+                : "служба графики недоступна";
+
             var refusals = new Dictionary<string, string>
             {
                 { "light.next", "сервис освещения в сцене нет" },
                 { "scara.recalibrate", "поток траекторий в сцене нет" },
-                { "graphics.detect", "служба графики недоступна" },
-                { "graphics.benchmark", "служба графики недоступна" },
-                { "graphics.reset", "служба графики недоступна" },
+                // СРЕДОЗАВИСИМОСТЬ (вердикт раунд 2, позиция A): команды графики в среде С графикой
+                // (batchmode БЕЗ -nographics, живой редактор) уходят в ветку «выполнена», а без
+                // графики (-nographics) — честный отказ. Ассертим ФАКТИЧЕСКУЮ ветку по окружению,
+                // чтобы тест не зависел от флага запуска.
+                { "graphics.detect", graphicsExpect },
+                { "graphics.benchmark", graphicsExpect },
+                { "graphics.reset", graphicsExpect },
                 { "valid.mannequins", "служба манекенов в сцене нет" },
                 { "collision.toggle", "служба коллизионных прокси в сцене нет" },
                 { "lab.run", "стенд планировщиков не запущен" },

@@ -39,11 +39,17 @@ jobs:
 
       - uses: actions/cache@v4
         with:
-          path: Library
-          key: Library-build-${{ matrix.targetPlatform }}-${{ env.UNITY_VERSION }}-${{ hashFiles('Packages/packages-lock.json', 'ProjectSettings/ProjectVersion.txt') }}
+          # P4-5 (вердикт раунд 2, позиция B): ВЕСЬ Library не влезает в лимит кэша 10 ГБ
+          # и никогда не сохранялся — кэшируем подмножество (по образцу nightly/unity-tests).
+          path: |
+            Library/PackageCache
+            Library/ArtifactDB
+            Library/ScriptAssemblies
+            Library/ShaderCache
+          key: Library-subset-build-${{ matrix.targetPlatform }}-${{ env.UNITY_VERSION }}-${{ hashFiles('Packages/packages-lock.json', 'ProjectSettings/ProjectVersion.txt') }}
           restore-keys: |
-            Library-build-${{ matrix.targetPlatform }}-${{ env.UNITY_VERSION }}-
-            Library-build-${{ matrix.targetPlatform }}-
+            Library-subset-build-${{ matrix.targetPlatform }}-${{ env.UNITY_VERSION }}-
+            Library-subset-build-${{ matrix.targetPlatform }}-
 
       - name: Build
         uses: game-ci/unity-builder@v4
