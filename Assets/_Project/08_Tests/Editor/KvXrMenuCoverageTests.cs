@@ -46,10 +46,15 @@ namespace KazistovVv.Tests
             if (!Directory.Exists(ScriptsRoot)) return ids;
 
             foreach (string file in Directory.GetFiles(ScriptsRoot, "*.cs", SearchOption.AllDirectories))
-            {
-                string text;
-                try { text = File.ReadAllText(file); }
-                catch { continue; }
+                        {
+                            // ИЗОЛЯЦИЯ (08.12.2026): исходники ТЕСТОВ не входят в продуктовый реестр команд:
+                            // тесты регистрируют пробы (например, kv.duplicate.probe) прямо в коде, и скан
+                            // принимал их за настоящие команды, требуя для них место в меню шлема.
+                            if (file.Replace('\\', '/').Contains("/08_Tests/")) continue;
+
+                            string text;
+                            try { text = File.ReadAllText(file); }
+                            catch { continue; }
                 if (text.IndexOf("KvCommands.Register", StringComparison.Ordinal) < 0) continue;
 
                 // Блок регистрации: KvCommands.Register(new KvCommand { ... });
