@@ -65,9 +65,9 @@ jobs:
         id: license
         shell: pwsh
         run: |
-          $ok = (-not [string]::IsNullOrWhiteSpace("${{ secrets.UNITY_LICENSE }}")) -or
-                ((-not [string]::IsNullOrWhiteSpace("${{ secrets.UNITY_EMAIL }}")) -and
-                 (-not [string]::IsNullOrWhiteSpace("${{ secrets.UNITY_PASSWORD }}")))
+          $ok = (-not [string]::IsNullOrWhiteSpace($env:UNITY_LICENSE)) -or
+                ((-not [string]::IsNullOrWhiteSpace($env:UNITY_EMAIL)) -and
+                 (-not [string]::IsNullOrWhiteSpace($env:UNITY_PASSWORD)))
           if ($ok) { "present=true" | Out-File $env:GITHUB_OUTPUT -Append -Encoding utf8 }
           else {
             "present=false" | Out-File $env:GITHUB_OUTPUT -Append -Encoding utf8

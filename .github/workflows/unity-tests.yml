@@ -172,9 +172,9 @@ jobs:
         id: license
         shell: pwsh
         run: |
-          $hasLicense = -not [string]::IsNullOrWhiteSpace("${{ secrets.UNITY_LICENSE }}")
-          $hasCreds = (-not [string]::IsNullOrWhiteSpace("${{ secrets.UNITY_EMAIL }}")) -and
-                      (-not [string]::IsNullOrWhiteSpace("${{ secrets.UNITY_PASSWORD }}"))
+          $hasLicense = -not [string]::IsNullOrWhiteSpace($env:UNITY_LICENSE)
+          $hasCreds = (-not [string]::IsNullOrWhiteSpace($env:UNITY_EMAIL)) -and
+                      (-not [string]::IsNullOrWhiteSpace($env:UNITY_PASSWORD))
           if ($hasLicense -or $hasCreds) {
             "present=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
             Write-Host "лицензия настроена"
