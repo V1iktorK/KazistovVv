@@ -66,6 +66,16 @@ namespace KazistovVvTests
             favoritesHad = PlayerPrefs.HasKey(KvFavoritesStore.PrefsKey);
             favoritesWas = PlayerPrefs.GetString(KvFavoritesStore.PrefsKey, "");
 
+            // ИЗОЛЯЦИЯ (CI, 09.12.2026): тесты проверяют СОСТОЯНИЕ ПО УМОЛЧАНИЮ, а в
+            // PlayerPrefs рабочей машины живёт реальный выбор пользователя (Blender-
+            // раскладка, крупные иконки) — на CI тесты падали «по умолчанию остаётся
+            // Классика». Уводим ключи к чистому дефолту (удалённый ключ = fallback
+            // GetInt(key, 0)); прежние значения возвращает TearDown через снимки выше.
+            PlayerPrefs.DeleteKey(KvTheme.PrefsThemeKey);
+            PlayerPrefs.DeleteKey(KvLayoutMode.PrefsKey);
+            PlayerPrefs.DeleteKey(KvBlenderToolbar.LargeIconsPrefKey);
+            PlayerPrefs.Save();
+
             registrySnapshot = new List<KvCommand>(KvCommands.All);
             KvCommands.Clear();
 
