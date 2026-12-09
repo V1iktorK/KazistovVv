@@ -214,8 +214,9 @@ jobs:
             '-batchmode', '-projectPath', '${{ github.workspace }}',
             '-runTests', '-testPlatform', 'EditMode',
             '-testCategory', 'Fast', '-nographics',
-            '-enableCodeCoverage', '-coverageOptions', 'generateAdditionalMetrics;generateTestReferences',
-            '-coverageResultsPath', '${{ github.workspace }}\CodeCoverage',
+            # Покрытие НАМЕРЕННО выключено: -enableCodeCoverage ронял прогон
+            # OutOfMemoryException (проверено прогоном 48219920172). Вернуть отдельной
+            # задачей с бюджетом памяти, см. P4-7.
             '-testResults', '${{ github.workspace }}\test-results-editmode\editmode-results.xml',
             '-logFile', '${{ github.workspace }}\test-results-editmode\editmode.log'
           )
