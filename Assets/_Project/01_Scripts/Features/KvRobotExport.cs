@@ -170,13 +170,14 @@ namespace KazistovVvFeatures
             }
 
             string robot = flow.Robot != null ? flow.Robot.robotName : "robot";
-            string code;
-            switch (Language)
-            {
-                case KvRobotLanguage.Karel: code = BuildKarel(points, robot, candidate, index); break;
-                case KvRobotLanguage.Rapid: code = BuildRapid(points, robot, candidate, index); break;
-                default: code = BuildKrl(points, robot, candidate, index); break;
-            }
+                        bool[] prism = PrismaticFlags(v);   // #75: призматические оси — миллиметры
+                        string code;
+                        switch (Language)
+                        {
+                            case KvRobotLanguage.Karel: code = BuildKarel(points, robot, candidate, index, prism); break;
+                            case KvRobotLanguage.Rapid: code = BuildRapid(points, robot, candidate, index, prism); break;
+                            default: code = BuildKrl(points, robot, candidate, index, prism); break;
+                        }
 
             string path = Path.Combine(FolderPath, "trajectory" + Extension);
             try
@@ -380,8 +381,8 @@ namespace KazistovVvFeatures
         /// <param name="timeSeconds">время траектории (для шапки)</param>
         /// <param name="lengthMeters">длина траектории (для шапки)</param>
         public string ProgramText(double[][] jointsDegrees, Vector3[] tcpMeters, Quaternion[] flange,
-            string robotName, KvRobotLanguage language, int variantIndex, string variantLabel,
-            double timeSeconds, double lengthMeters)
+                    string robotName, KvRobotLanguage language, int variantIndex, string variantLabel,
+                    double timeSeconds, double lengthMeters, bool[] prismaticAxes = null)
         {
             if (jointsDegrees == null) throw new ArgumentNullException("jointsDegrees");
             if (tcpMeters == null) throw new ArgumentNullException("tcpMeters");
@@ -411,9 +412,9 @@ namespace KazistovVvFeatures
 
             switch (language)
             {
-                case KvRobotLanguage.Karel: return BuildKarel(points, robot, candidate, variantIndex);
-                case KvRobotLanguage.Rapid: return BuildRapid(points, robot, candidate, variantIndex);
-                default: return BuildKrl(points, robot, candidate, variantIndex);
+                case KvRobotLanguage.Karel: return BuildKarel(points, robot, candidate, variantIndex, prismaticAxes);
+                case KvRobotLanguage.Rapid: return BuildRapid(points, robot, candidate, variantIndex, prismaticAxes);
+                default: return BuildKrl(points, robot, candidate, variantIndex, prismaticAxes);
             }
         }
 
@@ -478,7 +479,7 @@ namespace KazistovVvFeatures
         // ================================================================== KUKA KRL
 
         private string BuildKrl(List<KvExportPoint> pts, string robot, TrajectoryCandidate candidate,
-            int index)
+                    int index, bool[] prism)
         {
             var sb = new StringBuilder();
             string stamp = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss");
@@ -504,11 +505,11 @@ namespace KazistovVvFeatures
 
             // --- PTP: движение по суставам
             sb.Append("  ; --- PTP: движение по суставам (MOVE) ---\n");
-            sb.Append("  qStart = {").Append(Joints(pts[0].q)).Append("}\n");
+            sb.Append("  qStart = {").Append(Joints(pts[0].q, prism)).Append("}\n");
             sb.Append("  PTP qStart\n");
             for (int i = 1; i < pts.Count; i++)
             {
-                sb.Append("  PTP {").Append(Joints(pts[i].q)).Append("} C_PTP\n");
+                sb.Append("  PTP {").Append(Joints(pts[i].q, prism)).Append("} C_PTP\n");
             }
             sb.Append('\n');
 
@@ -536,30 +537,82 @@ namespace KazistovVvFeatures
             return sb.ToString();
         }
 
-        private static string Joints(double[] q)
+        private static string Joints(double[] q, bool[] prism)
+                {
+                    var sb = new StringBuilder();
+                    for (int i = 0; i < q.Length; i++)
+                    {
+                        if (i > 0) sb.Append(", ");
+                        sb.Append("A").Append(i + 1).Append(' ')
+                          .Append(JointValue(q[i], prism, i).ToString("0.000", System.Globalization.CultureInfo.InvariantCulture));
+                    }
+                    return sb.ToString();
+                }
+
+                /// <summary>
+                /// ЗНАЧЕНИЕ ОСИ ДЛЯ КОНТРОЛЛЕРА (#75, вердикт 08.12). Ротационные оси — градусы как есть,
+                /// ПРИЗМАТИЧЕСКИЕ — миллиметры: KRL/KAREL/RAPID заявляют миллиметры, а внутренняя
+                /// призматическая ось (SCARA Z) живёт в метрах — без ×1000 робот едет в 1000 раз меньше.
+                /// </summary>
+                /// <summary>Признаки призматических осей из валидатора (для JointValue).</summary>
+        private static bool[] PrismaticFlags(PoseValidator v)
         {
-            var sb = new StringBuilder();
-            for (int i = 0; i < q.Length; i++)
-            {
-                if (i > 0) sb.Append(", ");
-                sb.Append("A").Append(i + 1).Append(' ')
-                  .Append(q[i].ToString("0.000", System.Globalization.CultureInfo.InvariantCulture));
-            }
-            return sb.ToString();
+            if (v == null) return null;
+            int n = Mathf.Max(0, v.Dof);
+            var flags = new bool[n];
+            for (int i = 0; i < n; i++) flags[i] = v.IsPrismatic(i);
+            return flags;
         }
 
-        /// <summary>KRL: миллиметры + углы A/B/C (градусы) из ориентации фланца.</summary>
-        private static string Cartesian(Vector3 tcp, Quaternion flange)
-        {
-            Vector3 euler = flange.eulerAngles;
-            return "X " + Mm(tcp.x) + ", Y " + Mm(tcp.y) + ", Z " + Mm(tcp.z) +
-                   ", A " + Deg(euler.x) + ", B " + Deg(euler.y) + ", C " + Deg(euler.z);
-        }
+        private static double JointValue(double value, bool[] prism, int index)
+                {
+                    return (prism != null && index < prism.Length && prism[index]) ? value * 1000.0 : value;
+                }
+
+        /// <summary>
+                /// ПРИВЕДЕНИЕ К СИСТЕМЕ КОНТРОЛЛЕРА (#76, вердикт 08.12). Импорт собирает робота с
+                /// поворотом корня Euler(-90, 0, 0): URDF/контроллеры — Z-вверх, Unity — Y-вверх
+                /// (KvRobotImport: «поворачиваем КОРЕНЬ на −90° вокруг X»). Экспорт обязан идти ОБРАТНЫМ
+                /// поворотом (+90° вокруг X): (x, y, z) → (x, −z, y) — иначе оси траектории не совпадают
+                /// с базой реального робота («движение по чужим осям»).
+                /// </summary>
+                private static Vector3 ToController(Vector3 unity)
+                {
+                    return new Vector3(unity.x, -unity.z, unity.y);
+                }
+
+                private static Quaternion ToController(Quaternion unity)
+                {
+                    return Quaternion.Euler(90f, 0f, 0f) * unity;
+                }
+
+                /// <summary>
+                /// УГЛЫ A/B/C (KUKA) и W/P/R (FANUC): R = Rz·Ry·Rx, внешние оси Z-Y-X (yaw-pitch-roll),
+                /// из приведённого кватерниона. На выходе: xDeg = A/R, yDeg = B/P, zDeg = C/W.
+                /// </summary>
+                private static void ZyxAngles(Quaternion q, out float xDeg, out float yDeg, out float zDeg)
+                {
+                    float x = q.x, y = q.y, z = q.z, w = q.w;
+                    float sinY = Mathf.Clamp(2f * (w * y - z * x), -1f, 1f);
+                    yDeg = Mathf.Asin(sinY) * Mathf.Rad2Deg;
+                    xDeg = Mathf.Atan2(2f * (w * x + y * z), 1f - 2f * (x * x + y * y)) * Mathf.Rad2Deg;
+                    zDeg = Mathf.Atan2(2f * (w * z + x * y), 1f - 2f * (y * y + z * z)) * Mathf.Rad2Deg;
+                }
+
+                /// <summary>KRL: миллиметры + углы A/B/C (градусы) из ориентации фланца.</summary>
+                private static string Cartesian(Vector3 tcp, Quaternion flange)
+                {
+                    Vector3 pos = ToController(tcp);
+                    float a, b, c;
+                    ZyxAngles(ToController(flange), out a, out b, out c);
+                    return "X " + Mm(pos.x) + ", Y " + Mm(pos.y) + ", Z " + Mm(pos.z) +
+                           ", A " + Deg(a) + ", B " + Deg(b) + ", C " + Deg(c);
+                }
 
         // ================================================================== FANUC KAREL
 
         private string BuildKarel(List<KvExportPoint> pts, string robot, TrajectoryCandidate candidate,
-            int index)
+                    int index, bool[] prism)
         {
             var sb = new StringBuilder();
             string stamp = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss");
@@ -584,7 +637,7 @@ namespace KazistovVvFeatures
             {
                 if (i == 0)
                 {
-                    sb.Append("  jStart = JOINT_POS(").Append(JointsKarel(pts[i].q)).Append(")\n");
+                    sb.Append("  jStart = JOINT_POS(").Append(JointsKarel(pts[i].q, prism)).Append(")\n");
                     sb.Append("  MOVE TO jStart\n");
                 }
                 else
@@ -592,7 +645,7 @@ namespace KazistovVvFeatures
                     sb.Append("  JMP L").Append(i).Append("  -- через точку ").Append(i)
                       .Append(" (суставы)\n");
                     sb.Append("  L").Append(i).Append(" :\n");
-                    sb.Append("  MOVE TO JOINT_POS(").Append(JointsKarel(pts[i].q)).Append(")\n");
+                    sb.Append("  MOVE TO JOINT_POS(").Append(JointsKarel(pts[i].q, prism)).Append(")\n");
                 }
             }
             sb.Append('\n');
@@ -614,29 +667,32 @@ namespace KazistovVvFeatures
         }
 
         /// <summary>KAREL: JOINT_POS принимает градусы; призматические оси — в миллиметрах.</summary>
-        private static string JointsKarel(double[] q)
-        {
-            var sb = new StringBuilder();
-            for (int i = 0; i < q.Length && i < 9; i++)
-            {
-                if (i > 0) sb.Append(", ");
-                sb.Append(q[i].ToString("0.000", System.Globalization.CultureInfo.InvariantCulture));
-            }
-            return sb.ToString();
-        }
+        private static string JointsKarel(double[] q, bool[] prism)
+                {
+                    var sb = new StringBuilder();
+                    for (int i = 0; i < q.Length && i < 9; i++)
+                    {
+                        if (i > 0) sb.Append(", ");
+                        sb.Append(JointValue(q[i], prism, i).ToString("0.000", System.Globalization.CultureInfo.InvariantCulture));
+                    }
+                    return sb.ToString();
+                }
 
         /// <summary>KAREL: POSITION(x, y, z, w, p, r) — миллиметры и градусы.</summary>
         private static string CartesianKarel(KvExportPoint p)
-        {
-            Vector3 euler = p.flange.eulerAngles;
-            return Mm(p.tcp.x) + ", " + Mm(p.tcp.y) + ", " + Mm(p.tcp.z) + ", " +
-                   Deg(euler.z) + ", " + Deg(euler.y) + ", " + Deg(euler.x);
-        }
+                {
+                    Vector3 pos = ToController(p.tcp);
+                    float a, b, c;
+                    ZyxAngles(ToController(p.flange), out a, out b, out c);
+                    // POSITION(x, y, z, w, p, r): W — вокруг Z, P — вокруг Y, R — вокруг X.
+                    return Mm(pos.x) + ", " + Mm(pos.y) + ", " + Mm(pos.z) + ", " +
+                           Deg(c) + ", " + Deg(b) + ", " + Deg(a);
+                }
 
         // ================================================================== ABB RAPID
 
         private string BuildRapid(List<KvExportPoint> pts, string robot, TrajectoryCandidate candidate,
-            int index)
+                    int index, bool[] prism)
         {
             var sb = new StringBuilder();
             string stamp = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss");
@@ -651,12 +707,12 @@ namespace KazistovVvFeatures
               .Append(candidate.lengthM.ToString("0.000", System.Globalization.CultureInfo.InvariantCulture)).Append(" m\n");
             sb.Append("  ! ВНИМАНИЕ: tool0/wobj0 задайте под свою ячейку.\n");
             sb.Append("  ! ================================================================\n");
-            sb.Append("  CONST jointtarget jStart := [[").Append(JointsRapid(pts[0].q))
+            sb.Append("  CONST jointtarget jStart := [[").Append(JointsRapid(pts[0].q, prism))
               .Append("],[9E9,9E9,9E9,9E9,9E9,9E9]];\n");
             for (int i = 1; i < pts.Count; i++)
             {
                 sb.Append("  CONST jointtarget j").Append(i).Append(" := [[")
-                  .Append(JointsRapid(pts[i].q)).Append("],[9E9,9E9,9E9,9E9,9E9,9E9]];\n");
+                  .Append(JointsRapid(pts[i].q, prism)).Append("],[9E9,9E9,9E9,9E9,9E9,9E9]];\n");
             }
             for (int i = 0; i < pts.Count; i++)
             {
@@ -680,25 +736,26 @@ namespace KazistovVvFeatures
             return sb.ToString();
         }
 
-        private static string JointsRapid(double[] q)
-        {
-            var sb = new StringBuilder();
-            for (int i = 0; i < 6; i++)
-            {
-                if (i > 0) sb.Append(',');
-                sb.Append(i < q.Length
-                    ? q[i].ToString("0.000", System.Globalization.CultureInfo.InvariantCulture)
-                    : "0");
-            }
-            return sb.ToString();
-        }
+        private static string JointsRapid(double[] q, bool[] prism)
+                {
+                    var sb = new StringBuilder();
+                    for (int i = 0; i < 6; i++)
+                    {
+                        if (i > 0) sb.Append(',');
+                        sb.Append(i < q.Length
+                            ? JointValue(q[i], prism, i).ToString("0.000", System.Globalization.CultureInfo.InvariantCulture)
+                            : "0");
+                    }
+                    return sb.ToString();
+                }
 
         /// <summary>RAPID: robtarget = [[x,y,z],[q1,q2,q3,q4],[cfx,cfy,cfz,cf4],…], мм и кватернион.</summary>
         private static string CartesianRapid(KvExportPoint p)
-        {
-            Quaternion q = p.flange;
-            // RAPID использует кватернион (q1..q4) в порядке (w, x, y, z).
-            return Mm(p.tcp.x) + "," + Mm(p.tcp.y) + "," + Mm(p.tcp.z) + "],[" +
+                {
+                    Vector3 pos = ToController(p.tcp);
+                    Quaternion q = ToController(p.flange);
+                    // RAPID использует кватернион (q1..q4) в порядке (w, x, y, z).
+                    return Mm(pos.x) + "," + Mm(pos.y) + "," + Mm(pos.z) + "],[" +
                    q.w.ToString("0.00000", System.Globalization.CultureInfo.InvariantCulture) + "," +
                    q.x.ToString("0.00000", System.Globalization.CultureInfo.InvariantCulture) + "," +
                    q.y.ToString("0.00000", System.Globalization.CultureInfo.InvariantCulture) + "," +

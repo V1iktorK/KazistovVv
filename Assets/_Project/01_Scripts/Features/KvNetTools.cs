@@ -102,6 +102,8 @@ namespace KazistovVvFeatures
         private float roundTripMs = -1f;       // задержка «туда-обратно» по heartbeat, мс
         private int remotePosesIgnored;        // сколько чужих поз не применено из-за потери связи
         private volatile IPEndPoint peerEndpoint;   // адрес партнёра, с которого пришёл пакет
+        private volatile IPEndPoint boundPeer;      // #65: фиксация собеседника (первый отправитель)
+        private int foreignPackets;                 // #65: сколько чужих пакетов отклонено
 
         public KvNetRole Role { get { return role; } }
         public int Port { get { return port; } }
@@ -114,6 +116,8 @@ namespace KazistovVvFeatures
         public int HeartbeatsReceived { get { return heartbeatsReceived; } }
         public float RoundTripMs { get { return roundTripMs; } }
         public int RemotePosesIgnored { get { return remotePosesIgnored; } }
+        /// <summary>#65: сколько пакетов от чужих адресов отклонено (диагностика).</summary>
+        public int ForeignPackets { get { return foreignPackets; } }
         public bool LinkAlive { get { return link == KvLinkState.Up; } }
 
         /// <summary>
@@ -273,6 +277,17 @@ namespace KazistovVvFeatures
                         byte[] data = inbox.Receive(ref remote);
                         if (data != null && data.Length > 0)
                         {
+                            // #65 (вердикт 08.12): пакеты — только от известного собеседника
+                            // (настроенный адрес или ПЕРВЫЙ зафиксированный). Чужие позы не
+                            // применяются, попытки считаются и логируются.
+                            if (!KvNetPolicy.AcceptPeer(ref boundPeer, remote, peer))
+                            {
+                                foreignPackets++;
+                                if (foreignPackets <= 8 || foreignPackets % 50 == 0)
+                                    Debug.LogWarning("[KvNet] отклонён пакет с чужого адреса " +
+                                        remote.Address + " (всего отклонено: " + foreignPackets + ")");
+                                continue;
+                            }
                             string text = Encoding.UTF8.GetString(data);
                             incoming.Enqueue(text);
                             lastRemote = remote.Address.ToString();
@@ -861,6 +876,55 @@ namespace KazistovVvFeatures
     }
 
     /// <summary>
+    /// ПОЛИТИКА АДРЕСОВ СЕТЕВЫХ СЛУЖБ (#65, вердикт 08.12). Токен в пакете — уже есть;
+    /// этот слой добавляет ВТОРОЕ условие: пакет принимается только от известного адреса,
+    /// чужие отклоняются и логируются («отклонять пакеты от неизвестных отправителей»).
+    /// </summary>
+    public static class KvNetPolicy
+    {
+        /// <summary>
+        /// Разрешён ли адрес: loopback — всегда; пустой список = фильтрация по адресу выключена
+        /// (только токен, как раньше — но вызывающий обязан это логировать); иначе — только
+        /// адреса из списка (CSV, пробелы/запятые/точка с запятой — разделители).
+        /// </summary>
+        public static bool AddressAllowed(string allowedCsv, System.Net.IPAddress address)
+        {
+            if (address == null) return false;
+            if (address.Equals(System.Net.IPAddress.Loopback) ||
+                address.Equals(System.Net.IPAddress.IPv6Loopback)) return true;
+            if (string.IsNullOrEmpty(allowedCsv)) return true;   // фильтр выключен
+            foreach (string piece in allowedCsv.Split(',', ';', ' '))
+            {
+                string s = piece.Trim();
+                if (s.Length == 0) continue;
+                System.Net.IPAddress allowed;
+                if (System.Net.IPAddress.TryParse(s, out allowed) && address.Equals(allowed))
+                    return true;
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// Привязка собеседника: с настроенным адресом — строго по нему; без — фиксируем
+        /// ПЕРВОГО отправителя и дальше принимаем только его («чужие позы» не применяются).
+        /// </summary>
+        public static bool AcceptPeer(ref System.Net.IPEndPoint bound, System.Net.IPEndPoint remote,
+            string configuredPeer)
+        {
+            if (remote == null) return false;
+            if (!string.IsNullOrEmpty(configuredPeer))
+            {
+                System.Net.IPAddress cfg;
+                if (System.Net.IPAddress.TryParse(configuredPeer.Trim(), out cfg))
+                    return remote.Address.Equals(cfg);
+            }
+            if (bound == null) { bound = remote; return true; }   // привязка к первому
+            return remote.Address.Equals(bound.Address);
+        }
+    }
+
+
+    /// <summary>
     /// ЭТАП 22 ТЗ: МОБИЛЬНОЕ ПРИЛОЖЕНИЕ-КОМПАНЬОН (ПЛАНШЕТ/ТЕЛЕФОН КАК ПУЛЬТ).
     ///
     /// Заготовка с рабочим каналом: по UDP принимаются текстовые команды
@@ -882,6 +946,9 @@ namespace KazistovVvFeatures
     /// </summary>
     public class KvCompanionServer
     {
+        /// <summary>#65: разрешённые адреса пульта (CSV IP). Пусто — фильтр по адресу выключен (только токен).</summary>
+        public string allowedAddresses = "";
+        private int rejectedByAddress;   // #65: сколько команд отсечено по адресу
         public const int DefaultPort = 47810;
 
         public event Action<string> Message;
@@ -1018,6 +1085,20 @@ namespace KazistovVvFeatures
             int guard = 0;
             while (queue.TryDequeue(out item) && guard++ < 8)
             {
+                // #65 (вердикт 08.12): ВТОРОЕ условие приёма — адрес отправителя. Чужой хост
+                // даже с валидным токеном получает отказ; попытки считаются и логируются.
+                if (!KvNetPolicy.AddressAllowed(allowedAddresses,
+                        item.Value != null ? item.Value.Address : null))
+                {
+                    rejectedByAddress++;
+                    if (rejectedByAddress <= 8 || rejectedByAddress % 50 == 0)
+                        Report("отклонена команда с неразрешённого адреса " +
+                               (item.Value != null ? item.Value.Address.ToString() : "?") +
+                               " (всего отклонено: " + rejectedByAddress + "); разрешённые адреса: " +
+                               (string.IsNullOrEmpty(allowedAddresses)
+                                    ? "фильтр выключен — задайте allowedAddresses" : allowedAddresses));
+                    continue;
+                }
                 commands++;
                 lastCommand = item.Key;
                 string reply = Execute(item.Key);
