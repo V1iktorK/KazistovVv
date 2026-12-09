@@ -338,8 +338,11 @@ namespace KazistovVvTests
         public void Toolbar_LargeIconMode_DoublesTheTarget()
         {
             KvBlenderShell shell = BuildShell();
-            KvBlenderToolbar toolbar = shell.Toolbar;
-            Assert.IsFalse(toolbar.LargeIcons, "по умолчанию обычные иконки");
+                        KvBlenderToolbar toolbar = shell.Toolbar;
+                        // ИЗОЛЯЦИЯ (волна безопасности 08.12): режим крупных иконок переживает прогоны
+                        // (prefs) — задаём исходное состояние явно.
+                        toolbar.LargeIcons = false;
+                        Assert.IsFalse(toolbar.LargeIcons, "исходное состояние — обычные иконки");
             Assert.AreEqual(KvBlenderToolbar.RegularIconSize, toolbar.IconSize);
             Button button = toolbar.ButtonFor("robot.playpause");
             float regular = ((RectTransform)button.transform).rect.width;
@@ -573,7 +576,11 @@ namespace KazistovVvTests
         public void LayoutSwitch_Command_TogglesBlenderAndBack_ClassicKeepsElements()
         {
             KvBlenderCommands.Register();
-            Assert.IsFalse(KvLayoutMode.IsBlender, "по умолчанию остаётся Классика");
+                        // ИЗОЛЯЦИЯ (волна безопасности 08.12): состояние раскладки живёт в prefs и
+                        // переживает прогоны и внешние запуски сборки — тест сам приводит исходное
+                        // состояние к Классике, вместо того чтобы полагаться на «по умолчанию».
+                        if (KvLayoutMode.IsBlender) KvCommands.Invoke(KvLayoutMode.CommandId);
+                        Assert.IsFalse(KvLayoutMode.IsBlender, "исходное состояние обязано быть Классика");
 
             KvCommands.Invoke(KvLayoutMode.CommandId);
             Assert.IsTrue(KvLayoutMode.IsBlender, "команда не включила раскладку Blender");

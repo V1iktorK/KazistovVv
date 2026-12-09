@@ -367,10 +367,13 @@ namespace KazistovVvTests
             double y = double.Parse(parts[2], System.Globalization.CultureInfo.InvariantCulture);
             double z = double.Parse(parts[3], System.Globalization.CultureInfo.InvariantCulture);
 
-            Assert.AreEqual(0.70711, w, 0.0005, "первое число обязано быть w = cos(45°)");
-            Assert.AreEqual(0.0, x, 0.0005, "второе число — x, поворот вокруг Y его не меняет");
-            Assert.AreEqual(0.70711, y, 0.0005, "третье число — y = sin(45°)");
-            Assert.AreEqual(0.0, z, 0.0005, "четвёртое число — z, поворот вокруг Y его не меняет");
+            // #76: кватернион приводится к системе контроллера (+90° X ДО ориентации фланца):
+                        // Euler(0,90,0) ∘ +90°X = 120° вокруг диагонали (1,1,1) → все компоненты 0.5.
+                        // Проверяется сам ПОРЯДОК (w, x, y, z) и математика приведения.
+                        Assert.AreEqual(0.5, w, 0.0005, "первое число обязано быть w (конвенция #76)");
+                        Assert.AreEqual(0.5, x, 0.0005, "второе число — x");
+                        Assert.AreEqual(0.5, y, 0.0005, "третье число — y");
+                        Assert.AreEqual(0.5, z, 0.0005, "четвёртое число — z");
         }
 
         // ---------------------------------------------------------------- 5. ГРАНИЦЫ И ОШИБКИ ВХОДА

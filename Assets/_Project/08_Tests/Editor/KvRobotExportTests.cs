@@ -140,19 +140,20 @@ namespace KazistovVvTests
             return m;
         }
 
-        /// <summary>Проверить сигнатуру генератора: (List&lt;KvExportPoint&gt;, string, TrajectoryCandidate, int).</summary>
-        private void ValidateBuilderSignature(MethodInfo builder)
-        {
-            ParameterInfo[] ps = builder.GetParameters();
-            bool ok = ps.Length == 4
-                      && ps[0].ParameterType.IsGenericType
-                      && ps[0].ParameterType.GetGenericTypeDefinition() == typeof(List<>)
-                      && ps[0].ParameterType.GetGenericArguments()[0] == pointType
-                      && ps[1].ParameterType == typeof(string)
-                      && ps[3].ParameterType == typeof(int);
-            if (!ok)
-                Assert.Fail("Внутренний API изменился: сигнатура " + builder.Name +
-                              " отличается от (List<KvExportPoint>, string, TrajectoryCandidate, int).");
+        /// <summary>Проверить сигнатуру генератора: (List&lt;KvExportPoint&gt;, string, TrajectoryCandidate, int, bool[]).</summary>
+                private void ValidateBuilderSignature(MethodInfo builder)
+                {
+                    ParameterInfo[] ps = builder.GetParameters();
+                    bool ok = ps.Length == 5
+                              && ps[0].ParameterType.IsGenericType
+                              && ps[0].ParameterType.GetGenericTypeDefinition() == typeof(List<>)
+                              && ps[0].ParameterType.GetGenericArguments()[0] == pointType
+                              && ps[1].ParameterType == typeof(string)
+                              && ps[3].ParameterType == typeof(int)
+                              && ps[4].ParameterType == typeof(bool[]);   // #75: признаки призматических осей
+                    if (!ok)
+                        Assert.Fail("Внутренний API изменился: сигнатура " + builder.Name +
+                                      " отличается от (List<KvExportPoint>, string, TrajectoryCandidate, int, bool[]).");
             candidateType = ps[2].ParameterType;
         }
 
@@ -257,7 +258,7 @@ namespace KazistovVvTests
             try
             {
                 return (string)builder.Invoke(exporter,
-                    new object[] { pointList, RobotName, candidate, 0 });
+                                    new object[] { pointList, RobotName, candidate, 0, null });
             }
             catch (TargetInvocationException tie) when (tie.InnerException != null)
             {
@@ -858,7 +859,7 @@ namespace KazistovVvTests
         {
             MethodInfo joints = Formatter("Joints");   // стр. 302
 
-            Assert.That(joints.Invoke(null, new object[] { new double[] { 1.0, -2.5, 0.0 } }),
+            Assert.That(joints.Invoke(null, new object[] { new double[] { 1.0, -2.5, 0.0 }, null }),
                 Is.EqualTo("A1 1.000, A2 -2.500, A3 0.000"));
         }
 
@@ -870,7 +871,7 @@ namespace KazistovVvTests
             var ten = new double[10];
             for (int i = 0; i < ten.Length; i++) ten[i] = i + 1;
 
-            Assert.That(jointsKarel.Invoke(null, new object[] { ten }),
+            Assert.That(jointsKarel.Invoke(null, new object[] { ten, null }),
                 Is.EqualTo("1.000, 2.000, 3.000, 4.000, 5.000, 6.000, 7.000, 8.000, 9.000"),
                 "десятая ось отбрасывается (i < 9, стр. 377)");
         }
@@ -881,9 +882,9 @@ namespace KazistovVvTests
         {
             MethodInfo jointsRapid = Formatter("JointsRapid");   // стр. 440
 
-            Assert.That(jointsRapid.Invoke(null, new object[] { new double[] { 1, 2, 3 } }),
+            Assert.That(jointsRapid.Invoke(null, new object[] { new double[] { 1, 2, 3 }, null }),
                 Is.EqualTo("1.000,2.000,3.000,0,0,0"), "недостающие оси дописываются как «0» (стр. 446–448)");
-            Assert.That(jointsRapid.Invoke(null, new object[] { new double[] { 1, 2, 3, 4, 5, 6, 7 } }),
+            Assert.That(jointsRapid.Invoke(null, new object[] { new double[] { 1, 2, 3, 4, 5, 6, 7 }, null }),
                 Is.EqualTo("1.000,2.000,3.000,4.000,5.000,6.000"), "седьмая ось отбрасывается (i < 6, стр. 443)");
         }
 
@@ -895,9 +896,10 @@ namespace KazistovVvTests
             object point = NewPoint(new double[] { 0, 0, 0, 0, 0, 0 },
                 new Vector3(1f, 2f, 3f), Quaternion.identity, 0f);
 
-            Assert.That(cartesianRapid.Invoke(null, new object[] { point }),
-                Is.EqualTo("1000.000,2000.000,3000.000],[1.00000,0.00000,0.00000,0.00000"),
-                "фактический формат: «x,y,z],[qw,qx,qy,qz» (стр. 454–462)");
+            // #76: позиция в системе контроллера (1, −3, 2), кватернион identity ∘ +90° X.
+                        Assert.That(cartesianRapid.Invoke(null, new object[] { point }),
+                            Is.EqualTo("1000.000,-3000.000,2000.000],[0.70711,0.70711,0.00000,0.00000"),
+                            "фактический формат: «x,y,z],[qw,qx,qy,qz]» (стр. 454–462, конвенция #76)");
         }
 
         /// <summary>
@@ -912,9 +914,11 @@ namespace KazistovVvTests
             string text = (string)cartesian.Invoke(null,
                 new object[] { new Vector3(1f, 2f, 3f), Quaternion.identity });
 
-            Assert.That(Regex.IsMatch(text,
-                    @"^X 1000\.000, Y 2000\.000, Z 3000\.000, A -?[\d.]+, B -?[\d.]+, C -?[\d.]+$"),
-                Is.True, "фактический текст: «" + text + "» (стр. 315–320)");
+            // #76: позиция приводится к системе контроллера (+90° X): (1, 2, 3) → (1, −3, 2);
+                        // identity в Unity — это A=90 в системе контроллера.
+                        Assert.That(Regex.IsMatch(text,
+                                @"^X 1000\.000, Y -3000\.000, Z 2000\.000, A 90\.000, B 0\.000, C 0\.000$"),
+                            Is.True, "фактический текст: «" + text + "» (стр. 315–320, конвенция #76)");
             Assert.That(text, Does.Not.Contain("NaN"));
         }
 
